@@ -251,6 +251,7 @@ impl<'a> DocumentValidator<'a> {
             entities: FxHashSet::default(),
             path: Vec::new(),
             scopes: Vec::new(),
+            inherited: Vec::new(),
             targets: Vec::new(),
             id_roles: FxHashMap::default(),
             uri: uri.to_string(),
@@ -295,6 +296,9 @@ struct Run<'a, 'b, S: FnMut(PsviEvent) -> ControlFlow<()>> {
     /// Constraints in force, innermost last, and the selector matches whose
     /// fields are still filling in.
     scopes: Vec<crate::identity::Scope>,
+    /// Key tables the children of the open elements have finished, outermost
+    /// first, held for a `keyref` further out.
+    inherited: Vec<crate::identity::Inherited>,
     targets: Vec<crate::identity::Target>,
     /// Whether a type plays an identifier role, keyed by type — answering it
     /// walks a base chain, and most attributes are not identifiers.
@@ -518,23 +522,58 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             }
         }
 
-        while self.scopes.last().is_some_and(|s| s.depth >= depth) {
-            let scope = self.scopes.pop().expect("checked");
-            let idc = scope.constraint;
-            let Some(refer) = self.v.schemas[idc].refer else {
-                continue;
+        // Most elements carry no constraint and hold no table.
+        if self.scopes.last().is_none_or(|s| s.depth < depth)
+            && self.inherited.last().is_none_or(|t| t.depth < depth)
+        {
+            return;
+        }
+        // Both are in depth order, as the elements they belong to are, so
+        // this element's are at the end.
+        let from = self.scopes.partition_point(|s| s.depth < depth);
+        let closing = self.scopes.split_off(from);
+        let from = self.inherited.partition_point(|t| t.depth < depth);
+        let inherited = self.inherited.split_off(from);
+
+        // Every table before any reference: the constraints on an element are
+        // a set, so a `keyref` may be written ahead of the key it names.
+        let mut tables: Vec<(IdcId, Vec<crate::identity::Key>)> = Vec::new();
+        let mut references = Vec::new();
+        for scope in closing {
+            match self.v.schemas[scope.constraint].refer {
+                Some(refer) => references.push((scope.constraint, refer, scope.refs)),
+                None => tables.push((scope.constraint, scope.keys)),
+            }
+        }
+        for t in inherited {
+            let at = match tables.iter().position(|(idc, _)| *idc == t.constraint) {
+                Some(i) => i,
+                None => {
+                    tables.push((t.constraint, Vec::new()));
+                    tables.len() - 1
+                }
             };
-            // A `keyref` matches against the table its referenced key built
-            // over the *same* element, so the sibling scope is still here —
-            // it is popped in the same pass, after this one.
-            let table: Vec<crate::identity::Key> = self
-                .scopes
+            let table = &mut tables[at].1;
+            // An element's own keys win over any its children passed up.
+            let own = table.len();
+            for k in t.keys {
+                if !k.clashes
+                    && !table[..own]
+                        .iter()
+                        .any(|o| crate::identity::key_eq(o, &k.key))
+                {
+                    table.push(k.key);
+                }
+            }
+        }
+
+        for (idc, refer, refs) in references {
+            let table = tables
                 .iter()
-                .filter(|s| s.constraint == refer && s.depth == scope.depth)
-                .flat_map(|s| s.keys.iter().cloned())
-                .collect();
+                .find(|(idc, _)| *idc == refer)
+                .map_or(&[][..], |(_, keys)| keys);
             let name = self.show(self.v.schemas[idc].name);
-            for (key, at) in scope.refs {
+            for (key, at) in refs {
                 if !table.iter().any(|k| crate::identity::key_eq(k, &key)) {
                     let shown: Vec<String> = key.iter().flatten().map(|v| v.to_string()).collect();
                     self.error(
@@ -545,6 +584,37 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                             shown.join(", ")
                         ),
                     );
+                }
+            }
+        }
+
+        for (idc, keys) in tables {
+            // Only while something further out can still ask, which for most
+            // schemas is never.
+            let wanted = self
+                .scopes
+                .iter()
+                .any(|s| self.v.schemas[s.constraint].refer == Some(idc));
+            if !wanted || keys.is_empty() {
+                continue;
+            }
+            let parent = depth - 1;
+            match self
+                .inherited
+                .iter_mut()
+                .rev()
+                .take_while(|t| t.depth == parent)
+                .find(|t| t.constraint == idc)
+            {
+                Some(t) => t.merge(keys),
+                None => {
+                    let mut t = crate::identity::Inherited {
+                        constraint: idc,
+                        depth: parent,
+                        keys: Vec::new(),
+                    };
+                    t.merge(keys);
+                    self.inherited.push(t);
                 }
             }
         }

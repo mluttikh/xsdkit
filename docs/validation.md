@@ -254,7 +254,8 @@ it is the only part those datatypes need.
 **Identity constraints** are enforced: `xs:key`, `xs:keyref` and `xs:unique`,
 over the restricted XPath subset they take — an optional `.//`, child steps,
 and an attribute as a field's last step. Keys compare in the value space, so
-`07:00:00Z` and `02:00:00-05:00` are one key. Nodes under a `skip` wildcard,
+`07:00:00Z` and `02:00:00-05:00` are one key. A `keyref` sees the keys its own
+element and its descendants hold, whichever is declared first. Nodes under a `skip` wildcard,
 which are never assessed, are not selected.
 
 Not yet: XSD 1.1 **assertions** and conditional type assignment are stored and
