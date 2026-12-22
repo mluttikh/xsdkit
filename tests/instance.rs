@@ -2873,6 +2873,42 @@ fn a_prefix_nothing_declares_is_reported() {
     valid(&open, r#"<e xmlns="urn:example" xml:lang="en"/>"#);
 }
 
+/// A reference the reader cannot resolve is as fatal in an attribute as it is
+/// in text. The value became the empty string instead, so the document
+/// validated and the reader was handed a value nobody wrote.
+#[test]
+fn an_unresolvable_reference_in_an_attribute_is_reported() {
+    let s = schema(
+        r#"<xs:element name="e"><xs:complexType>
+             <xs:attribute name="a" type="xs:string"/>
+           </xs:complexType></xs:element>"#,
+    );
+    for (value, names) in [
+        ("x&foo;y", "&foo;"),
+        ("&foo;", "&foo;"),
+        ("a & b", "&"),
+        ("&#0;", "reference"),
+        ("&#xZZ;", "reference"),
+    ] {
+        let d = check(&s, &format!(r#"<e xmlns="urn:example" a="{value}"/>"#));
+        let first = d
+            .errors()
+            .next()
+            .unwrap_or_else(|| panic!("{value} was accepted"));
+        assert_eq!(first.code, DiagCode::MalformedXml, "{value}: {d}");
+        assert!(
+            first.message.contains("`a`") && first.message.contains(names),
+            "{value}: {}",
+            first.message
+        );
+    }
+    // What XML does define still resolves.
+    valid(
+        &s,
+        r#"<e xmlns="urn:example" a="&amp;&lt;&gt;&quot;&apos;&#233;&#xE9;"/>"#,
+    );
+}
+
 /// `processContents` defaults to `strict`. Read as `lax`, a bare `xs:any`
 /// accepted content nothing declares.
 #[test]
