@@ -2,3 +2,6 @@
 # surprise there should be a deliberate upgrade rather than a Tuesday.
 mkdocs-material>=9.5,<10
 mkdocstrings[python]>=0.26,<1
+# Not used directly. mkdocstrings 0.x calls its highlighter with a signature
+# that 12 changed, and does not cap it itself. Drop this with mkdocstrings 1.
+pymdown-extensions<12

@@ -2,10 +2,10 @@
 #
 # set/group/document@version  expected  verdict  error-codes
 #
-# runs                      41994
-# not scored                64
-# as XSD 1.0   valid accepted 11310/11325   invalid rejected 9065/9083
-# as XSD 1.1   valid accepted 11864/11906   invalid rejected 9525/9680
+# runs                      41992
+# not scored                66
+# as XSD 1.0   valid accepted 11311/11324   invalid rejected 9066/9082
+# as XSD 1.1   valid accepted 11866/11906   invalid rejected 9527/9680
 #
 # Re-bless with XSDKIT_BLESS=1; see tests/w3c_suite.rs.
 
@@ -192,10 +192,10 @@ AttrDecl/ad_name00101m2/AD_name00101m2_n.xml@1.0	invalid	reject	XSD2005
 AttrDecl/ad_name00101m2/AD_name00101m2_n.xml@1.1	invalid	reject	XSD2005
 AttrDecl/ad_name00101m2/AD_name00101m2_p.xml@1.0	valid	accept	-
 AttrDecl/ad_name00101m2/AD_name00101m2_p.xml@1.1	valid	accept	-
-AttrDecl/ad_name00101m3/AD_name00101m3_n.xml@1.0	invalid	accept	-
-AttrDecl/ad_name00101m3/AD_name00101m3_n.xml@1.1	invalid	accept	-
-AttrDecl/ad_name00101m3/AD_name00101m3_p.xml@1.0	valid	reject	XSD2005
-AttrDecl/ad_name00101m3/AD_name00101m3_p.xml@1.1	valid	reject	XSD2005
+AttrDecl/ad_name00101m3/AD_name00101m3_n.xml@1.0	invalid	reject	XSD2005
+AttrDecl/ad_name00101m3/AD_name00101m3_n.xml@1.1	invalid	reject	XSD2005
+AttrDecl/ad_name00101m3/AD_name00101m3_p.xml@1.0	valid	accept	-
+AttrDecl/ad_name00101m3/AD_name00101m3_p.xml@1.1	valid	accept	-
 AttrDecl/ad_name00101m4/AD_name00101m4_n.xml@1.0	invalid	reject	XSD2005
 AttrDecl/ad_name00101m4/AD_name00101m4_n.xml@1.1	invalid	reject	XSD2005
 AttrDecl/ad_name00101m4/AD_name00101m4_p.xml@1.0	valid	accept	-
@@ -963,10 +963,10 @@ ElemDecl/targetns00302m1/targetNS00302m1_n.xml@1.0	invalid	reject	XSD2002+XSD200
 ElemDecl/targetns00302m1/targetNS00302m1_n.xml@1.1	invalid	reject	XSD2002+XSD2003
 ElemDecl/targetns00302m1/targetNS00302m1_p.xml@1.0	valid	accept	-
 ElemDecl/targetns00302m1/targetNS00302m1_p.xml@1.1	valid	accept	-
-ElemDecl/targetns00302m2/targetNS00302m2_n.xml@1.0	invalid	accept	-
-ElemDecl/targetns00302m2/targetNS00302m2_n.xml@1.1	invalid	accept	-
-ElemDecl/targetns00302m2/targetNS00302m2_p.xml@1.0	valid	reject	XSD2002+XSD2003
-ElemDecl/targetns00302m2/targetNS00302m2_p.xml@1.1	valid	reject	XSD2002+XSD2003
+ElemDecl/targetns00302m2/targetNS00302m2_n.xml@1.0	invalid	reject	XSD2002+XSD2003
+ElemDecl/targetns00302m2/targetNS00302m2_n.xml@1.1	invalid	reject	XSD2002+XSD2003
+ElemDecl/targetns00302m2/targetNS00302m2_p.xml@1.0	valid	accept	-
+ElemDecl/targetns00302m2/targetNS00302m2_p.xml@1.1	valid	accept	-
 ElemDecl/targetns00302m3/targetNS00302m3_n.xml@1.0	invalid	reject	XSD2002+XSD2003
 ElemDecl/targetns00302m3/targetNS00302m3_n.xml@1.1	invalid	reject	XSD2002+XSD2003
 ElemDecl/targetns00302m3/targetNS00302m3_p.xml@1.0	valid	accept	-
@@ -1376,7 +1376,7 @@ IdConstrDefs/name00201m1/name00201m1_p.xml@1.1	valid	accept	-
 IdConstrDefs/targetns00101m1/targetNS00101m1_p.xml@1.0	valid	accept	-
 IdConstrDefs/targetns00101m1/targetNS00101m1_p.xml@1.1	valid	accept	-
 IdentityConstraint/s2_2_4ii01/s2_2_4ii01.xml@1.1	invalid	reject	XSD2015+XSD2016
-IdentityConstraint/s2_2_4ii02/s2_2_4ii02.xml@1.1	invalid	reject	XSD2014+XSD2016
+IdentityConstraint/s2_2_4ii02/s2_2_4ii02.xml@1.1	invalid	reject	XSD2014
 IdentityConstraint/s2_2_4ii03/s2_2_4ii03.xml@1.1	invalid	reject	XSD2014
 IdentityConstraint/s2_2_4v01/s2_2_4v01.xml@1.1	valid	skip	unreadable
 IdentityConstraint/s2_2_4v02/s2_2_4v02.xml@1.1	valid	skip	unreadable
@@ -40680,9 +40680,9 @@ Simple/simple044/simple044.n01.xml@1.0	invalid	reject	XSD2004
 Simple/simple044/simple044.n01.xml@1.1	invalid	reject	XSD2004
 Simple/simple044/simple044.v01.xml@1.0	valid	accept	-
 Simple/simple044/simple044.v01.xml@1.1	valid	accept	-
-Simple/simple045/simple045.n01.xml@1.0	invalid	reject	XSD2004
+Simple/simple045/simple045.n01.xml@1.0	invalid	skip	schema
 Simple/simple045/simple045.n01.xml@1.1	invalid	reject	XSD2004
-Simple/simple045/simple045.v01.xml@1.0	valid	accept	-
+Simple/simple045/simple045.v01.xml@1.0	valid	skip	schema
 Simple/simple045/simple045.v01.xml@1.1	valid	accept	-
 Simple/simple046/simple046.n01.xml@1.0	invalid	reject	XSD2004
 Simple/simple046/simple046.n01.xml@1.1	invalid	reject	XSD2004

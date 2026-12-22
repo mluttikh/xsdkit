@@ -253,3 +253,129 @@ fn a_path_does_not_use_the_default_namespace() {
         r#"<doc xmlns="urn:example"><item id="x"/><item id="x"/></doc>"#,
     );
 }
+
+const KEY: &str = r#"<xs:key name="k">
+      <xs:selector xpath="tns:item"/><xs:field xpath="@id"/></xs:key>"#;
+
+/// `box` elements nest and hold `item`s and `ref`s; the constraints given go
+/// on `doc` and on every `box`.
+fn boxes(on_doc: &str, on_box: &str) -> Schemas {
+    schema(&format!(
+        r#"<xs:element name="doc">
+             <xs:complexType><xs:choice minOccurs="0" maxOccurs="unbounded">
+               <xs:element ref="tns:item"/><xs:element ref="tns:ref"/>
+               <xs:element ref="tns:box"/>
+             </xs:choice></xs:complexType>{on_doc}</xs:element>
+           <xs:element name="box">
+             <xs:complexType><xs:choice minOccurs="0" maxOccurs="unbounded">
+               <xs:element ref="tns:item"/><xs:element ref="tns:ref"/>
+               <xs:element ref="tns:box"/>
+             </xs:choice></xs:complexType>{on_box}</xs:element>
+           <xs:element name="item">
+             <xs:complexType><xs:attribute name="id" type="xs:int"/></xs:complexType>
+           </xs:element>
+           <xs:element name="ref">
+             <xs:complexType><xs:attribute name="to" type="xs:int"/></xs:complexType>
+           </xs:element>"#
+    ))
+}
+
+const REF: &str = r#"<xs:keyref name="r" refer="tns:k">
+      <xs:selector xpath="tns:ref"/><xs:field xpath="@to"/></xs:keyref>"#;
+
+fn doc(body: &str) -> String {
+    format!(r#"<doc xmlns="urn:example">{body}</doc>"#)
+}
+
+/// Constraints on one element are a set. The key's table used to be dropped
+/// before a `keyref` written ahead of it was settled, so every reference in a
+/// valid document was reported.
+#[test]
+fn a_keyref_may_be_written_before_its_key() {
+    for on_doc in [format!("{KEY}{REF}"), format!("{REF}{KEY}")] {
+        let s = boxes(&on_doc, "");
+        valid(&s, &doc(r#"<item id="1"/><ref to="1"/>"#));
+        invalid(
+            &s,
+            &doc(r#"<item id="1"/><ref to="2"/>"#),
+            DiagCode::UnresolvedKeyRef,
+        );
+    }
+}
+
+/// A key's table travels up to every ancestor of the element declaring it, so
+/// a `keyref` out there sees it however deep the key was.
+#[test]
+fn a_keyref_sees_the_keys_of_its_descendants() {
+    let s = boxes(REF, KEY);
+    valid(&s, &doc(r#"<ref to="1"/><box><item id="1"/></box>"#));
+    valid(
+        &s,
+        &doc(
+            r#"<box><box><item id="1"/></box></box><box><item id="2"/></box>
+                <ref to="1"/><ref to="2"/>"#,
+        ),
+    );
+    invalid(
+        &s,
+        &doc(r#"<box><item id="1"/></box><ref to="2"/>"#),
+        DiagCode::UnresolvedKeyRef,
+    );
+}
+
+/// It does not travel down: a key on an ancestor is no table of this element.
+#[test]
+fn a_keyref_does_not_see_the_keys_of_its_ancestors() {
+    let s = boxes(KEY, REF);
+    invalid(
+        &s,
+        &doc(r#"<item id="1"/><box><ref to="1"/></box>"#),
+        DiagCode::UnresolvedKeyRef,
+    );
+}
+
+/// Two siblings may each hold the same key, since each is its own scope. Above
+/// them the value names two nodes, so it names neither.
+#[test]
+fn a_key_two_children_share_identifies_nothing_above_them() {
+    let s = boxes(REF, KEY);
+    let twice = r#"<box><item id="1"/></box><box><item id="1"/></box>"#;
+    valid(&s, &doc(twice));
+    invalid(
+        &s,
+        &doc(&format!(r#"{twice}<ref to="1"/>"#)),
+        DiagCode::UnresolvedKeyRef,
+    );
+    // A third does not bring it back.
+    invalid(
+        &s,
+        &doc(&format!(r#"{twice}<box><item id="1"/></box><ref to="1"/>"#)),
+        DiagCode::UnresolvedKeyRef,
+    );
+    // The clash is settled where the two meet: one level further up, only
+    // what survived there arrives, and a lone key elsewhere still counts.
+    valid(
+        &s,
+        &doc(&format!(
+            r#"<box>{twice}</box><box><item id="1"/></box><ref to="1"/>"#
+        )),
+    );
+}
+
+/// An element's own keys win over any its children pass up.
+#[test]
+fn an_elements_own_key_wins_over_its_childrens() {
+    let s = boxes("", &format!("{KEY}{REF}"));
+    let children = r#"<box><item id="1"/></box><box><item id="1"/></box>"#;
+    valid(
+        &s,
+        &doc(&format!(
+            r#"<box><item id="1"/>{children}<ref to="1"/></box>"#
+        )),
+    );
+    invalid(
+        &s,
+        &doc(&format!(r#"<box>{children}<ref to="1"/></box>"#)),
+        DiagCode::UnresolvedKeyRef,
+    );
+}

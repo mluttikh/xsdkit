@@ -11,6 +11,11 @@
 //! 4. `resolve_simple_content` points simple-content types at their base.
 //! 5. `check_cycles` rejects derivation and group chains that loop.
 //! 6. `build_substitution_closure` precomputes transitive substitution.
+//!
+//! `bound_model_groups` sits right after the first of these: every later pass
+//! that reads a content model follows its group references, so the circular
+//! and oversized ones are cut before anything does.
+//!
 //! 6. [`crate::content`] compiles every content model and checks UPA. It runs
 //!    against the finished `Schemas`, so it can expand substitution groups
 //!    while building.
@@ -32,6 +37,7 @@ use fxhash::{FxHashMap, FxHashSet};
 
 pub(crate) fn compile(mut loader: Loader<'_>, mode: Conformance) -> (Schemas, Diagnostics) {
     resolve_references(&mut loader, mode);
+    bound_model_groups(&mut loader);
     merge_attribute_groups(&mut loader);
     merge_inherited_attributes(&mut loader);
     merge_inherited_wildcards(&mut loader);
@@ -472,20 +478,56 @@ fn particle_is_dangling(l: &Loader<'_>, p: ParticleId) -> bool {
 
 /// Expands `xs:attributeGroup` references into direct attribute uses.
 ///
-/// Groups may reference groups, so this resolves each group's own references
-/// first, memoising the result and guarding against cycles.
+/// Groups may reference groups, so each is expanded in place once everything
+/// it references has been.
 fn merge_attribute_groups(l: &mut Loader<'_>) {
-    let n = l.attribute_groups.len();
-    let mut expanded: Vec<Option<Expanded>> = vec![None; n];
-    let mut in_progress = FxHashSet::default();
-
-    for i in 0..n {
-        expand_group(
-            l,
-            AttrGroupId::from_index(i),
-            &mut expanded,
-            &mut in_progress,
+    let (order, circular) = references_first(l.attribute_groups.len(), |i| {
+        l.attribute_groups
+            .get(i as u32)
+            .attribute_group_refs
+            .iter()
+            .map(|g| g.index())
+            .collect()
+    });
+    for &(_, back) in &circular {
+        let g = l.attribute_groups.get(back as u32);
+        let shown = l.names.display(g.name);
+        let span = g.span.clone();
+        l.diags.push(
+            Diagnostic::error(
+                DiagCode::CircularDefinition,
+                format!("attribute group `{shown}` references itself"),
+            )
+            .at(span),
         );
+    }
+    let mut expanded = vec![false; order.len()];
+    for id in order {
+        let group = l.attribute_groups.get(id as u32);
+        let mut uses = group.attribute_uses.clone();
+        let mut wildcard = group.attribute_wildcard.clone();
+        for r in &group.attribute_group_refs {
+            // Not yet expanded only where the references form a cycle.
+            if !expanded[r.index()] {
+                continue;
+            }
+            let inner = l.attribute_groups.get(r.0);
+            for u in &inner.attribute_uses {
+                if !uses.iter().any(|e| e.attribute == u.attribute) {
+                    uses.push(u.clone());
+                }
+            }
+            if let Some(w) = &inner.attribute_wildcard {
+                wildcard = Some(match wildcard {
+                    Some(acc) => acc.intersect(w),
+                    None => w.clone(),
+                });
+            }
+        }
+        let group = l.attribute_groups.get_mut(id as u32);
+        group.attribute_uses = uses;
+        group.attribute_wildcard = wildcard;
+        expanded[id] = true;
     }
 
     for i in 0..l.types.len() as u32 {
@@ -499,17 +541,16 @@ fn merge_attribute_groups(l: &mut Loader<'_>) {
         let mut extra = Vec::new();
         let mut from_groups: Option<Wildcard> = None;
         for g in refs {
-            if let Some(e) = &expanded[g.index()] {
-                extra.extend(e.uses.iter().cloned());
-                // A wildcard written inside an attribute group reaches every
-                // type that references the group, and several of them
-                // *intersect*: an attribute must satisfy each.
-                if let Some(w) = &e.wildcard {
-                    from_groups = Some(match from_groups {
-                        Some(acc) => acc.intersect(w),
-                        None => w.clone(),
-                    });
-                }
+            let group = l.attribute_groups.get(g.0);
+            extra.extend(group.attribute_uses.iter().cloned());
+            // A wildcard written inside an attribute group reaches every
+            // type that references the group, and several of them
+            // *intersect*: an attribute must satisfy each.
+            if let Some(w) = &group.attribute_wildcard {
+                from_groups = Some(match from_groups {
+                    Some(acc) => acc.intersect(w),
+                    None => w.clone(),
+                });
             }
         }
         if let TypeDefinition::Complex(c) = l.types.get_mut(i) {
@@ -528,66 +569,196 @@ fn merge_attribute_groups(l: &mut Loader<'_>) {
     }
 }
 
-/// One attribute group, with the groups it references folded in.
-#[derive(Clone)]
-struct Expanded {
-    uses: Vec<AttributeUse>,
-    wildcard: Option<Wildcard>,
-}
-
-fn expand_group(
-    l: &mut Loader<'_>,
-    id: AttrGroupId,
-    expanded: &mut Vec<Option<Expanded>>,
-    in_progress: &mut FxHashSet<AttrGroupId>,
-) -> Expanded {
-    if let Some(done) = &expanded[id.index()] {
-        return done.clone();
+/// Orders `n` components so that each comes after everything it references,
+/// with the references that close a cycle, as `(from, to)`.
+///
+/// Such an order is what lets a pass over references work without recursing.
+/// XML nesting is bounded before a schema is parsed, but a chain of references
+/// is as long as its author likes, and one stack frame per link overflowed the
+/// stack — which aborts the process, and is not an error anyone can catch.
+fn references_first(
+    n: usize,
+    references: impl Fn(usize) -> Vec<usize>,
+) -> (Vec<usize>, Vec<(usize, usize)>) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mark {
+        Unseen,
+        Open,
+        Done,
     }
-    if !in_progress.insert(id) {
-        let name = l.attribute_groups.get(id.0).name;
-        let shown = l.names.display(name);
-        let span = l.attribute_groups.get(id.0).span.clone();
-        l.diags.push(
-            Diagnostic::error(
-                DiagCode::CircularDefinition,
-                format!("attribute group `{shown}` references itself"),
-            )
-            .at(span),
-        );
-        return Expanded {
-            uses: Vec::new(),
-            wildcard: None,
-        };
-    }
-
-    let mut out = l.attribute_groups.get(id.0).attribute_uses.clone();
-    let mut wildcard = l.attribute_groups.get(id.0).attribute_wildcard.clone();
-    let refs = l.attribute_groups.get(id.0).attribute_group_refs.clone();
-    for r in refs {
-        let inner = expand_group(l, r, expanded, in_progress);
-        for u in inner.uses {
-            if !out.iter().any(|e| e.attribute == u.attribute) {
-                out.push(u);
+    let mut marks = vec![Mark::Unseen; n];
+    let mut order = Vec::with_capacity(n);
+    let mut circular = Vec::new();
+    for root in 0..n {
+        if marks[root] != Mark::Unseen {
+            continue;
+        }
+        marks[root] = Mark::Open;
+        let mut stack = vec![(root, references(root).into_iter())];
+        while let Some((id, rest)) = stack.last_mut() {
+            let id = *id;
+            match rest.next() {
+                None => {
+                    marks[id] = Mark::Done;
+                    order.push(id);
+                    stack.pop();
+                }
+                // A placeholder: the reference named nothing.
+                Some(to) if to >= n => {}
+                Some(to) => match marks[to] {
+                    Mark::Open => circular.push((id, to)),
+                    Mark::Done => {}
+                    Mark::Unseen => {
+                        marks[to] = Mark::Open;
+                        stack.push((to, references(to).into_iter()));
+                    }
+                },
             }
         }
-        if let Some(w) = inner.wildcard {
-            wildcard = Some(match wildcard {
-                Some(acc) => acc.intersect(&w),
-                None => w,
-            });
+    }
+    (order, circular)
+}
+
+// ---------------------------------------------------------------------------
+// Model group bounds
+// ---------------------------------------------------------------------------
+
+/// How many particles a content model may come to with its group references
+/// written out.
+///
+/// Far past any real model — the automaton stops being exact at 4,096 — and
+/// there because a group naming another twice doubles it: thirty such groups
+/// are two kilobytes of schema and a billion particles.
+const MAX_EXPANDED_PARTICLES: usize = 100_000;
+
+/// What a group comes to once its references are written out.
+#[derive(Clone, Copy, Default)]
+struct Extent {
+    depth: usize,
+    particles: usize,
+}
+
+/// Cuts the references that would make expanding a model group unbounded: one
+/// that leads back to its own group, and one past the depth or size limits.
+///
+/// Everything that reads a content model after this follows group references
+/// by recursing. Doing it here, once, is what bounds all of them; the cut
+/// reference becomes an empty sequence, and the schema is in error.
+fn bound_model_groups(l: &mut Loader<'_>) {
+    let named = l.model_groups.len();
+    let (order, circular) = references_first(named, |i| {
+        let mut refs = Vec::new();
+        walk_inline(
+            l,
+            &l.model_groups.get(i as u32).group.particles,
+            |_, t, _| {
+                if let Term::GroupRef(g) = t {
+                    refs.push(g.index());
+                }
+            },
+        );
+        refs
+    });
+    let circular: FxHashSet<(usize, usize)> = circular.into_iter().collect();
+
+    let mut extents = vec![Extent::default(); named];
+    for id in order {
+        let particles = l.model_groups.get(id as u32).group.particles.clone();
+        extents[id] = bound_references(l, &particles, &extents, |g| circular.contains(&(id, g)));
+    }
+    for i in 0..l.types.len() as u32 {
+        let TypeDefinition::Complex(c) = l.types.get(i) else {
+            continue;
+        };
+        if let Some(p) = c.content.particle().filter(|p| !p.is_placeholder()) {
+            bound_references(l, &[p], &extents, |_| false);
         }
     }
+}
 
-    in_progress.remove(&id);
-    l.attribute_groups.get_mut(id.0).attribute_uses = out.clone();
-    l.attribute_groups.get_mut(id.0).attribute_wildcard = wildcard.clone();
-    let done = Expanded {
-        uses: out,
-        wildcard,
-    };
-    expanded[id.index()] = Some(done.clone());
-    done
+/// Measures one content model, cutting the references that break a limit.
+fn bound_references(
+    l: &mut Loader<'_>,
+    particles: &[ParticleId],
+    extents: &[Extent],
+    circular: impl Fn(usize) -> bool,
+) -> Extent {
+    let max_depth = l.max_depth();
+    let mut total = Extent::default();
+    let mut cut = Vec::new();
+    walk_inline(l, particles, |pid, term, depth| {
+        total.particles += 1;
+        total.depth = total.depth.max(depth);
+        let Term::GroupRef(g) = term else { return };
+        let Some(inner) = extents.get(g.index()) else {
+            return;
+        };
+        let name = || l.names.display(l.model_groups.get(g.0).name);
+        let depth = depth + inner.depth;
+        let size = total.particles.saturating_add(inner.particles);
+        let (code, message, help) = if circular(g.index()) {
+            (
+                DiagCode::CircularDefinition,
+                format!("model group `{}` contains itself", name()),
+                "a group may not be reached from its own content, however indirectly".to_string(),
+            )
+        } else if depth > max_depth {
+            (
+                DiagCode::Unsupported,
+                format!(
+                    "the reference to model group `{}` nests this content model deeper than \
+                     {max_depth} levels",
+                    name()
+                ),
+                "a trusted schema that needs more can raise `max_depth`".to_string(),
+            )
+        } else if size > MAX_EXPANDED_PARTICLES {
+            (
+                DiagCode::Unsupported,
+                format!(
+                    "the reference to model group `{}` takes this content model past \
+                     {MAX_EXPANDED_PARTICLES} particles",
+                    name()
+                ),
+                "group references are counted as if written out, so one group naming another \
+                 twice doubles it"
+                    .to_string(),
+            )
+        } else {
+            total.depth = total.depth.max(depth);
+            total.particles = size;
+            return;
+        };
+        cut.push((pid, code, message, help));
+    });
+    for (pid, code, message, help) in cut {
+        let p = l.particles.get_mut(pid.0);
+        p.term = Term::Group(ModelGroup {
+            compositor: Compositor::Sequence,
+            particles: Vec::new(),
+        });
+        let span = p.span.clone();
+        l.diags
+            .push(Diagnostic::error(code, message).at(span).with_help(help));
+    }
+    total
+}
+
+/// Visits particles and those of the groups written inside them, with how
+/// deep each sits, without following a reference.
+fn walk_inline(
+    l: &Loader<'_>,
+    particles: &[ParticleId],
+    mut visit: impl FnMut(ParticleId, &Term, usize),
+) {
+    let mut stack: Vec<(ParticleId, usize)> = particles.iter().rev().map(|p| (*p, 1)).collect();
+    while let Some((pid, depth)) = stack.pop() {
+        let term = &l.particles.get(pid.0).term;
+        visit(pid, term, depth);
+        if let Term::Group(g) = term {
+            stack.extend(g.particles.iter().rev().map(|p| (*p, depth + 1)));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -606,57 +777,45 @@ fn expand_group(
 /// vacuous extensions of `gml:MeasureType`, so every one of its twenty
 /// measure types would report no `uom`.
 fn merge_inherited_attributes(l: &mut Loader<'_>) {
-    let n = l.types.len();
-    let mut done: Vec<Option<Vec<AttributeUse>>> = vec![None; n];
-    let mut in_progress = FxHashSet::default();
-    for i in 0..n {
-        let uses = effective_attributes(l, TypeId::from_index(i), &mut done, &mut in_progress);
-        if let TypeDefinition::Complex(c) = l.types.get_mut(i as u32) {
-            c.attribute_uses = uses;
+    for id in bases_first(l) {
+        let TypeDefinition::Complex(c) = l.types.get(id) else {
+            continue;
+        };
+        if c.base.0 == id || c.base.is_placeholder() {
+            continue;
+        }
+        let TypeDefinition::Complex(base) = l.types.get(c.base.0) else {
+            continue;
+        };
+        let mut out = base.attribute_uses.clone();
+        for u in &c.attribute_uses {
+            let name = l.attributes.get(u.attribute.0).name;
+            // An own use replaces the inherited one for the same attribute —
+            // that is how a restriction narrows or prohibits.
+            match out
+                .iter()
+                .position(|e| l.attributes.get(e.attribute.0).name == name)
+            {
+                Some(i) => out[i] = u.clone(),
+                None => out.push(u.clone()),
+            }
+        }
+        if let TypeDefinition::Complex(c) = l.types.get_mut(id) {
+            c.attribute_uses = out;
         }
     }
 }
 
-fn effective_attributes(
-    l: &mut Loader<'_>,
-    id: TypeId,
-    done: &mut Vec<Option<Vec<AttributeUse>>>,
-    in_progress: &mut FxHashSet<TypeId>,
-) -> Vec<AttributeUse> {
-    if let Some(cached) = &done[id.index()] {
-        return cached.clone();
-    }
-    let TypeDefinition::Complex(c) = l.types.get(id.0) else {
-        done[id.index()] = Some(Vec::new());
-        return Vec::new();
-    };
-    let own = c.attribute_uses.clone();
-    let base = c.base;
-
-    // A derivation cycle is reported by `check_cycles`; here it must simply
-    // not recurse forever.
-    if base == id || base.is_placeholder() || !in_progress.insert(id) {
-        done[id.index()] = Some(own.clone());
-        return own;
-    }
-
-    let mut out = effective_attributes(l, base, done, in_progress);
-    for u in own {
-        let name = l.attributes.get(u.attribute.0).name;
-        // An own use replaces the inherited one for the same attribute — that
-        // is how a restriction narrows or prohibits.
-        match out
-            .iter()
-            .position(|e| l.attributes.get(e.attribute.0).name == name)
-        {
-            Some(i) => out[i] = u,
-            None => out.push(u),
-        }
-    }
-
-    in_progress.remove(&id);
-    done[id.index()] = Some(out.clone());
-    out
+/// Every type, each after the type it derives from. A derivation cycle is
+/// reported by `check_cycles`; here it is simply entered somewhere.
+fn bases_first(l: &Loader<'_>) -> Vec<u32> {
+    let (order, _) = references_first(l.types.len(), |i| {
+        next_base(l, TypeId::from_index(i))
+            .map(|b| b.index())
+            .into_iter()
+            .collect()
+    });
+    order.into_iter().map(|i| i as u32).collect()
 }
 
 /// The `{attribute wildcard}` each complex type ends up with, once its base
@@ -668,49 +827,25 @@ fn effective_attributes(
 /// complete wildcard in the first place. Restriction states its wildcard in
 /// full and keeps only what it declared, which is where the walk stops.
 fn merge_inherited_wildcards(l: &mut Loader<'_>) {
-    let n = l.types.len();
-    let mut done: Vec<Option<Option<Wildcard>>> = vec![None; n];
-    let mut in_progress = FxHashSet::default();
-    for i in 0..n {
-        let w = effective_wildcard(l, TypeId::from_index(i), &mut done, &mut in_progress);
-        if let TypeDefinition::Complex(c) = l.types.get_mut(i as u32) {
-            c.attribute_wildcard = w;
+    for id in bases_first(l) {
+        let TypeDefinition::Complex(c) = l.types.get(id) else {
+            continue;
+        };
+        if c.derivation != DerivationMethod::Extension || c.base.0 == id || c.base.is_placeholder()
+        {
+            continue;
+        }
+        let TypeDefinition::Complex(base) = l.types.get(c.base.0) else {
+            continue;
+        };
+        let out = match (&c.attribute_wildcard, &base.attribute_wildcard) {
+            (Some(own), Some(inherited)) => Some(own.union(inherited)),
+            (own, inherited) => own.as_ref().or(inherited.as_ref()).cloned(),
+        };
+        if let TypeDefinition::Complex(c) = l.types.get_mut(id) {
+            c.attribute_wildcard = out;
         }
     }
-}
-
-fn effective_wildcard(
-    l: &mut Loader<'_>,
-    id: TypeId,
-    done: &mut Vec<Option<Option<Wildcard>>>,
-    in_progress: &mut FxHashSet<TypeId>,
-) -> Option<Wildcard> {
-    if let Some(cached) = &done[id.index()] {
-        return cached.clone();
-    }
-    let TypeDefinition::Complex(c) = l.types.get(id.0) else {
-        done[id.index()] = Some(None);
-        return None;
-    };
-    let own = c.attribute_wildcard.clone();
-    let base = c.base;
-    let extends = c.derivation == DerivationMethod::Extension;
-
-    // A derivation cycle is reported by `check_cycles`; here it must simply
-    // not recurse forever.
-    if !extends || base == id || base.is_placeholder() || !in_progress.insert(id) {
-        done[id.index()] = Some(own.clone());
-        return own;
-    }
-
-    let inherited = effective_wildcard(l, base, done, in_progress);
-    let out = match (own, inherited) {
-        (Some(a), Some(b)) => Some(a.union(&b)),
-        (a, b) => a.or(b),
-    };
-    in_progress.remove(&id);
-    done[id.index()] = Some(out.clone());
-    out
 }
 
 // ---------------------------------------------------------------------------
@@ -750,7 +885,8 @@ fn resolve_simple_content(l: &mut Loader<'_>) {
         }
     }
 
-    for i in 0..l.types.len() as u32 {
+    // Bases first, so each finds its base's answer one link away.
+    for i in bases_first(l) {
         let (needs, base) = match l.types.get(i) {
             TypeDefinition::Complex(c) => match c.content {
                 ContentType::Simple(t) if t.is_placeholder() => (true, c.base),
@@ -786,8 +922,9 @@ fn resolve_simple_content(l: &mut Loader<'_>) {
 fn simple_content_of(l: &Loader<'_>, start: TypeId) -> TypeId {
     let mut id = start;
     // `check_cycles` runs after this pass, so a circular base chain is still
-    // representable here and the walk needs its own bound.
-    for _ in 0..MAX_SIMPLE_CONTENT_CHAIN {
+    // representable here and the walk needs its own bound. No chain that
+    // ends has more links than there are types.
+    for _ in 0..l.types.len() {
         match l.types.get(id.0) {
             TypeDefinition::Simple(_) => return id,
             TypeDefinition::Complex(c) => match c.content {
@@ -801,12 +938,6 @@ fn simple_content_of(l: &Loader<'_>, start: TypeId) -> TypeId {
     }
     id
 }
-
-/// How far `simple_content_of` will climb before giving up.
-///
-/// A real `simpleContent` chain is a handful of links; sixty-four is far past
-/// anything a person writes and stops a cyclic schema from spinning.
-const MAX_SIMPLE_CONTENT_CHAIN: usize = 64;
 
 // ---------------------------------------------------------------------------
 // 5. Cycle detection

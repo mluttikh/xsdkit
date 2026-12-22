@@ -539,6 +539,10 @@ impl<'r> Loader<'r> {
         self.nodes_limit = limit;
     }
 
+    pub(crate) fn max_depth(&self) -> usize {
+        self.max_depth as usize
+    }
+
     pub(crate) fn set_max_depth(&mut self, limit: u32) {
         self.max_depth = limit;
     }
@@ -1280,8 +1284,7 @@ impl<'r> Loader<'r> {
                 .at(span.clone()),
             );
         }
-        let qualified =
-            global || ctx.element_form_qualified || node.attribute("form") == Some("qualified");
+        let qualified = global || is_qualified(node, ctx.element_form_qualified);
         let name = self.local_name(node, local, qualified, global, ctx);
 
         let annotation = self.read_annotation(node, ctx);
@@ -1504,8 +1507,7 @@ impl<'r> Loader<'r> {
     ) -> AttributeId {
         let span = Span::new(&ctx.uri, line_of(ctx, node));
         let local = node.attribute("name").unwrap_or_default();
-        let qualified =
-            global || ctx.attribute_form_qualified || node.attribute("form") == Some("qualified");
+        let qualified = global || is_qualified(node, ctx.attribute_form_qualified);
         let name = self.local_name(node, local, qualified, global, ctx);
         let annotation = self.read_annotation(node, ctx);
 
@@ -2225,8 +2227,10 @@ impl<'r> Loader<'r> {
         };
         let process_contents = match node.attribute("processContents") {
             Some("skip") => ProcessContents::Skip,
-            Some("strict") => ProcessContents::Strict,
-            _ => ProcessContents::Lax,
+            Some("lax") => ProcessContents::Lax,
+            // `strict` is the default, not `lax`: a bare `xs:any` admits only
+            // what something declares.
+            _ => ProcessContents::Strict,
         };
         // `notQName` mixes plain names with two keywords standing for sets
         // the document cannot spell out.
@@ -3104,6 +3108,20 @@ fn flag(node: roxmltree::Node, name: &str) -> bool {
     node.attribute(name)
         .and_then(boolean_value)
         .unwrap_or(false)
+}
+
+/// Whether a local declaration's name is qualified: its own `form`, or the
+/// document's default when it has none.
+///
+/// Both spellings have to be read. Asking only for `qualified` made
+/// `form="unqualified"` mean nothing under a qualified default, so the names
+/// such a schema declares were not the ones its documents use.
+fn is_qualified(node: roxmltree::Node, default: bool) -> bool {
+    match node.attribute("form") {
+        Some("qualified") => true,
+        Some("unqualified") => false,
+        _ => default,
+    }
 }
 
 /// An `xs:boolean` lexical form, or `None` when the text is not one.

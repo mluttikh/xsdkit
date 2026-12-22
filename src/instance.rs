@@ -30,10 +30,11 @@ use crate::content::ContentMatcher;
 use crate::diagnostics::{DiagCode, Diagnostic, Diagnostics, Span};
 use crate::model::*;
 use crate::names::{PsviName, QName, XSI};
-use crate::validate::{ValueValidator, nearest_builtin};
+use crate::validate::{ValueValidator, nearest_builtin, union_members};
 use crate::values::{Namespaces, Value};
 use fxhash::{FxHashMap, FxHashSet};
 use quick_xml::NsReader;
+use quick_xml::escape::EscapeError;
 use quick_xml::events::Event;
 use quick_xml::events::attributes::AttrError;
 use quick_xml::name::ResolveResult;
@@ -250,6 +251,7 @@ impl<'a> DocumentValidator<'a> {
             entities: FxHashSet::default(),
             path: Vec::new(),
             scopes: Vec::new(),
+            inherited: Vec::new(),
             targets: Vec::new(),
             id_roles: FxHashMap::default(),
             uri: uri.to_string(),
@@ -294,6 +296,9 @@ struct Run<'a, 'b, S: FnMut(PsviEvent) -> ControlFlow<()>> {
     /// Constraints in force, innermost last, and the selector matches whose
     /// fields are still filling in.
     scopes: Vec<crate::identity::Scope>,
+    /// Key tables the children of the open elements have finished, outermost
+    /// first, held for a `keyref` further out.
+    inherited: Vec<crate::identity::Inherited>,
     targets: Vec<crate::identity::Target>,
     /// Whether a type plays an identifier role, keyed by type — answering it
     /// walks a base chain, and most attributes are not identifiers.
@@ -517,23 +522,58 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             }
         }
 
-        while self.scopes.last().is_some_and(|s| s.depth >= depth) {
-            let scope = self.scopes.pop().expect("checked");
-            let idc = scope.constraint;
-            let Some(refer) = self.v.schemas[idc].refer else {
-                continue;
+        // Most elements carry no constraint and hold no table.
+        if self.scopes.last().is_none_or(|s| s.depth < depth)
+            && self.inherited.last().is_none_or(|t| t.depth < depth)
+        {
+            return;
+        }
+        // Both are in depth order, as the elements they belong to are, so
+        // this element's are at the end.
+        let from = self.scopes.partition_point(|s| s.depth < depth);
+        let closing = self.scopes.split_off(from);
+        let from = self.inherited.partition_point(|t| t.depth < depth);
+        let inherited = self.inherited.split_off(from);
+
+        // Every table before any reference: the constraints on an element are
+        // a set, so a `keyref` may be written ahead of the key it names.
+        let mut tables: Vec<(IdcId, Vec<crate::identity::Key>)> = Vec::new();
+        let mut references = Vec::new();
+        for scope in closing {
+            match self.v.schemas[scope.constraint].refer {
+                Some(refer) => references.push((scope.constraint, refer, scope.refs)),
+                None => tables.push((scope.constraint, scope.keys)),
+            }
+        }
+        for t in inherited {
+            let at = match tables.iter().position(|(idc, _)| *idc == t.constraint) {
+                Some(i) => i,
+                None => {
+                    tables.push((t.constraint, Vec::new()));
+                    tables.len() - 1
+                }
             };
-            // A `keyref` matches against the table its referenced key built
-            // over the *same* element, so the sibling scope is still here —
-            // it is popped in the same pass, after this one.
-            let table: Vec<crate::identity::Key> = self
-                .scopes
+            let table = &mut tables[at].1;
+            // An element's own keys win over any its children passed up.
+            let own = table.len();
+            for k in t.keys {
+                if !k.clashes
+                    && !table[..own]
+                        .iter()
+                        .any(|o| crate::identity::key_eq(o, &k.key))
+                {
+                    table.push(k.key);
+                }
+            }
+        }
+
+        for (idc, refer, refs) in references {
+            let table = tables
                 .iter()
-                .filter(|s| s.constraint == refer && s.depth == scope.depth)
-                .flat_map(|s| s.keys.iter().cloned())
-                .collect();
+                .find(|(idc, _)| *idc == refer)
+                .map_or(&[][..], |(_, keys)| keys);
             let name = self.show(self.v.schemas[idc].name);
-            for (key, at) in scope.refs {
+            for (key, at) in refs {
                 if !table.iter().any(|k| crate::identity::key_eq(k, &key)) {
                     let shown: Vec<String> = key.iter().flatten().map(|v| v.to_string()).collect();
                     self.error(
@@ -544,6 +584,37 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                             shown.join(", ")
                         ),
                     );
+                }
+            }
+        }
+
+        for (idc, keys) in tables {
+            // Only while something further out can still ask, which for most
+            // schemas is never.
+            let wanted = self
+                .scopes
+                .iter()
+                .any(|s| self.v.schemas[s.constraint].refer == Some(idc));
+            if !wanted || keys.is_empty() {
+                continue;
+            }
+            let parent = depth - 1;
+            match self
+                .inherited
+                .iter_mut()
+                .rev()
+                .take_while(|t| t.depth == parent)
+                .find(|t| t.constraint == idc)
+            {
+                Some(t) => t.merge(keys),
+                None => {
+                    let mut t = crate::identity::Inherited {
+                        constraint: idc,
+                        depth: parent,
+                        keys: Vec::new(),
+                    };
+                    t.merge(keys);
+                    self.inherited.push(t);
                 }
             }
         }
@@ -863,15 +934,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                         // value.
                         None => {
                             let name = r.decode().unwrap_or_default().into_owned();
-                            self.error(
-                                DiagCode::MalformedXml,
-                                line,
-                                format!(
-                                    "cannot expand the entity reference `&{name};`; \
-                                     only the five XML predefines and character \
-                                     references are resolved"
-                                ),
-                            );
+                            self.error(DiagCode::MalformedXml, line, unexpandable(&name));
                         }
                     }
                 }
@@ -1869,10 +1932,17 @@ fn read_attributes(
                 // Attribute-value normalization is required by XML 1.0
                 // §3.3.3 — tab, CR and LF become spaces — and is exactly the
                 // difference between an attribute and element text.
+                //
+                // A reference it cannot resolve is an error, as in element
+                // text. Falling back to the empty string validated a value
+                // nobody wrote.
                 value: a
                     .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                     .map(std::borrow::Cow::into_owned)
-                    .unwrap_or_default(),
+                    .map_err(|err| {
+                        let name = String::from_utf8_lossy(a.key.as_ref());
+                        value_error(&name, &err)
+                    })?,
             })
         })
         .collect::<Result<Vec<RawAttr>, String>>()?;
@@ -1953,6 +2023,28 @@ fn attribute_error(e: &quick_xml::events::BytesStart<'_>, err: &AttrError) -> St
     }
 }
 
+/// Says what is wrong with an attribute's value: in practice, a reference
+/// that resolves to nothing. The reader's own words for one carry byte
+/// ranges into the value.
+fn value_error(name: &str, err: &quick_xml::Error) -> String {
+    match err {
+        quick_xml::Error::Escape(EscapeError::UnrecognizedEntity(_, entity)) => {
+            format!("in `{name}`: {}", unexpandable(entity))
+        }
+        quick_xml::Error::Escape(EscapeError::UnterminatedEntity(_)) => format!(
+            "`{name}` holds an `&` that starts no reference; write a literal one as `&amp;`"
+        ),
+        other => format!("`{name}` has a malformed value: {other}"),
+    }
+}
+
+fn unexpandable(entity: &str) -> String {
+    format!(
+        "cannot expand the entity reference `&{entity};`; only the five XML \
+         predefines and character references are resolved"
+    )
+}
+
 /// Whether text outside the root element is only what XML allows there:
 /// whitespace as XML defines it, which is narrower than Unicode's.
 fn is_blank(text: &str) -> bool {
@@ -1987,15 +2079,17 @@ fn item_type(schemas: &Schemas, ty: TypeId) -> TypeId {
 /// A union cannot be answered from the type alone — which member matched
 /// decides — so it defers to the value.
 fn id_kind(schemas: &Schemas, ty: TypeId) -> Option<IdKind> {
-    if let Some(t) = schemas[ty].as_simple() {
-        if t.variety == crate::datatypes::Variety::Union {
-            // Only worth asking per value if some member could be one.
-            let any = t
-                .member_types
-                .iter()
-                .any(|m| id_kind(schemas, *m).is_some());
-            return any.then_some(IdKind::PerValue);
-        }
+    let is_union = |t: TypeId| {
+        schemas[t]
+            .as_simple()
+            .is_some_and(|s| s.variety == crate::datatypes::Variety::Union)
+    };
+    if is_union(ty) {
+        // Only worth asking per value if some member could be one.
+        return union_members(schemas, ty)
+            .into_iter()
+            .any(|m| !is_union(m) && id_kind(schemas, m).is_some())
+            .then_some(IdKind::PerValue);
     }
     match nearest_builtin(schemas, ty) {
         Some(crate::datatypes::Builtin::Id) => Some(IdKind::Defines),
@@ -2009,32 +2103,22 @@ fn id_kind(schemas: &Schemas, ty: TypeId) -> Option<IdKind> {
     }
 }
 
-/// The unparsed entities an internal DTD subset declares.
-///
-/// Only those with `NDATA` count: a parsed entity is text the reader expands,
-/// while an *unparsed* one names external content the document merely points
-/// at, and naming one is the whole meaning of `xs:ENTITY`.
 /// Whether `member` is one of `union`'s member types, or derives from one.
 ///
 /// Union membership is not derivation — the base chain does not record it —
 /// but a value of a member type *is* a value of the union, which is what
 /// makes two declarations consistent.
 fn in_union(schemas: &Schemas, union: TypeId, member: TypeId) -> bool {
-    fn walk(schemas: &Schemas, union: TypeId, member: TypeId, depth: u32) -> bool {
-        if depth == 0 {
-            return false;
-        }
-        let Some(t) = schemas[union].as_simple() else {
-            return false;
-        };
-        t.member_types.iter().any(|m| {
-            *m == member || schemas.derives_from(member, *m) || walk(schemas, *m, member, depth - 1)
-        })
-    }
-    // A union of unions is legal; one deep enough to exhaust this is not.
-    walk(schemas, union, member, 16)
+    union_members(schemas, union)
+        .into_iter()
+        .any(|m| m == member || schemas.derives_from(member, m))
 }
 
+/// The unparsed entities an internal DTD subset declares.
+///
+/// Only those with `NDATA` count: a parsed entity is text the reader expands,
+/// while an *unparsed* one names external content the document merely points
+/// at, and naming one is the whole meaning of `xs:ENTITY`.
 fn unparsed_entities(doctype: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = doctype;

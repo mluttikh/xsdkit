@@ -199,6 +199,12 @@ impl ContentAutomaton {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AllGroup {
     pub members: Vec<AllMember>,
+    /// Whether the group itself may be absent — `minOccurs="0"` on the
+    /// `xs:all`, or on the reference to a named one.
+    ///
+    /// Not the same as every member being optional: an optional group admits
+    /// nothing at all, but once any member appears the rest are due.
+    pub optional: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -212,9 +218,10 @@ pub struct AllMember {
 }
 
 impl AllGroup {
-    /// Whether empty content satisfies every member's lower bound.
+    /// Whether empty content satisfies the group: it may be absent, or no
+    /// member has to appear.
     pub fn is_nullable(&self) -> bool {
-        self.members.iter().all(|m| m.min_occurs == 0)
+        self.optional || self.members.iter().all(|m| m.min_occurs == 0)
     }
 }
 
@@ -460,6 +467,13 @@ impl<'a> Builder<'a> {
         let before = self.positions.len();
         let mut acc = self.term(pid);
         let per_copy = self.positions.len() - before;
+        if per_copy == 0 {
+            // Nothing to place, whether the term is empty or the model is
+            // full, so further copies would add nothing but the time to build
+            // them: sixty-four a level, multiplied over nested groups.
+            acc.nullable |= min == 0;
+            return acc;
+        }
         // The last copy built, which is the one that repeats when widened.
         let mut tail = (acc.first.clone(), acc.last.clone());
 
@@ -476,7 +490,7 @@ impl<'a> Builder<'a> {
             widened = true;
             self.approximated = true;
         }
-        if per_copy > 0 && copies > 1 {
+        if copies > 1 {
             let room = MAX_POSITIONS.saturating_sub(self.positions.len()) / per_copy + 1;
             if copies as usize > room {
                 copies = (room as u32).max(1);
@@ -692,7 +706,8 @@ fn build_one(schemas: &Schemas, particles: &[ParticleId]) -> ContentModel {
     // only applies when it is the whole model.
     if let [only] = particles {
         let p = &schemas[*only];
-        if !p.is_repeating() {
+        // Zero occurrences is no content, which the automaton already says.
+        if !p.is_repeating() && p.max_occurs != MaxOccurs::Bounded(0) {
             let group = match &p.term {
                 Term::Group(g) => Some(g),
                 Term::GroupRef(gid) => Some(&schemas[*gid].group),
@@ -700,7 +715,11 @@ fn build_one(schemas: &Schemas, particles: &[ParticleId]) -> ContentModel {
             };
             if let Some(g) = group {
                 if g.compositor == Compositor::All {
-                    return ContentModel::All(build_all_group(schemas, &g.particles));
+                    return ContentModel::All(build_all_group(
+                        schemas,
+                        &g.particles,
+                        p.is_optional(),
+                    ));
                 }
             }
         }
@@ -722,7 +741,7 @@ fn build_one(schemas: &Schemas, particles: &[ParticleId]) -> ContentModel {
     })
 }
 
-fn build_all_group(schemas: &Schemas, particles: &[ParticleId]) -> AllGroup {
+fn build_all_group(schemas: &Schemas, particles: &[ParticleId], optional: bool) -> AllGroup {
     let mut members = Vec::new();
     for &pid in particles {
         let p = &schemas[pid];
@@ -744,7 +763,7 @@ fn build_all_group(schemas: &Schemas, particles: &[ParticleId]) -> AllGroup {
             max_occurs: p.max_occurs,
         });
     }
-    AllGroup { members }
+    AllGroup { members, optional }
 }
 
 // ---------------------------------------------------------------------------
@@ -1354,11 +1373,14 @@ impl<'a> ContentMatcher<'a> {
                     self.active.iter().any(|p| a.last().contains(p))
                 }
             }
-            ContentModel::All(g) => g
-                .members
-                .iter()
-                .enumerate()
-                .all(|(i, m)| self.counts[i] >= m.min_occurs),
+            ContentModel::All(g) => {
+                // An optional group is absent until a member turns up.
+                (g.optional && self.counts.iter().all(|c| *c == 0))
+                    || g.members
+                        .iter()
+                        .enumerate()
+                        .all(|(i, m)| self.counts[i] >= m.min_occurs)
+            }
         }
     }
 
@@ -1748,11 +1770,13 @@ impl Schemas {
         };
         match model {
             ContentModel::Empty => true,
-            ContentModel::All(g) => g
-                .members
-                .iter()
-                .filter(|m| m.admits.contains(&child))
-                .all(|m| m.min_occurs == 0),
+            ContentModel::All(g) => {
+                g.optional
+                    || g.members
+                        .iter()
+                        .filter(|m| m.admits.contains(&child))
+                        .all(|m| m.min_occurs == 0)
+            }
             ContentModel::Automaton(a) => {
                 // Optional unless every path to the end is forced through it.
                 let forced: Vec<PositionId> = a
@@ -2073,7 +2097,7 @@ impl Schemas {
                             out.len() - 1
                         });
                         out[i].repeats |= m.max_occurs.is_repeating();
-                        out[i].optional &= m.min_occurs == 0;
+                        out[i].optional &= g.optional || m.min_occurs == 0;
                     }
                 }
                 out

@@ -77,9 +77,11 @@ fn check_one(
 /// - valid, but more than the `regex` crate will compile — an error, since
 ///   the type would otherwise be quietly permissive, and a warning under
 ///   `Conformance::Lax`, where a caller has said imperfect is acceptable;
-/// - a `\p{IsX}` naming a block this build does not know — a warning, as XSD
-///   1.1 §G.4.2.4 asks, since the escape then matches every character. The
-///   same section lets a processor refuse the name only when the user asks.
+/// - a `\p{IsX}` naming a block this build does not know — in XSD 1.1 a
+///   warning, as §G.4.2.4 asks, since the escape then matches every
+///   character; the same section lets a processor refuse the name only when
+///   the user asks. XSD 1.0 lists its blocks, so there the pattern is not a
+///   regular expression and this is the first case.
 fn patterns_compile(schemas: &Schemas, mode: Conformance, diags: &mut Diagnostics) {
     for (id, issue) in &schemas.prepared_types().pattern_issues {
         let span = schemas[*id].span().clone();
