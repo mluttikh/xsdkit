@@ -34,6 +34,7 @@ use crate::validate::{ValueValidator, nearest_builtin};
 use crate::values::{Namespaces, Value};
 use fxhash::{FxHashMap, FxHashSet};
 use quick_xml::NsReader;
+use quick_xml::escape::EscapeError;
 use quick_xml::events::Event;
 use quick_xml::events::attributes::AttrError;
 use quick_xml::name::ResolveResult;
@@ -863,15 +864,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                         // value.
                         None => {
                             let name = r.decode().unwrap_or_default().into_owned();
-                            self.error(
-                                DiagCode::MalformedXml,
-                                line,
-                                format!(
-                                    "cannot expand the entity reference `&{name};`; \
-                                     only the five XML predefines and character \
-                                     references are resolved"
-                                ),
-                            );
+                            self.error(DiagCode::MalformedXml, line, unexpandable(&name));
                         }
                     }
                 }
@@ -1869,10 +1862,17 @@ fn read_attributes(
                 // Attribute-value normalization is required by XML 1.0
                 // §3.3.3 — tab, CR and LF become spaces — and is exactly the
                 // difference between an attribute and element text.
+                //
+                // A reference it cannot resolve is an error, as in element
+                // text. Falling back to the empty string validated a value
+                // nobody wrote.
                 value: a
                     .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                     .map(std::borrow::Cow::into_owned)
-                    .unwrap_or_default(),
+                    .map_err(|err| {
+                        let name = String::from_utf8_lossy(a.key.as_ref());
+                        value_error(&name, &err)
+                    })?,
             })
         })
         .collect::<Result<Vec<RawAttr>, String>>()?;
@@ -1951,6 +1951,28 @@ fn attribute_error(e: &quick_xml::events::BytesStart<'_>, err: &AttrError) -> St
             format!("`{shown}` has a malformed attribute: {said}")
         }
     }
+}
+
+/// Says what is wrong with an attribute's value: in practice, a reference
+/// that resolves to nothing. The reader's own words for one carry byte
+/// ranges into the value.
+fn value_error(name: &str, err: &quick_xml::Error) -> String {
+    match err {
+        quick_xml::Error::Escape(EscapeError::UnrecognizedEntity(_, entity)) => {
+            format!("in `{name}`: {}", unexpandable(entity))
+        }
+        quick_xml::Error::Escape(EscapeError::UnterminatedEntity(_)) => format!(
+            "`{name}` holds an `&` that starts no reference; write a literal one as `&amp;`"
+        ),
+        other => format!("`{name}` has a malformed value: {other}"),
+    }
+}
+
+fn unexpandable(entity: &str) -> String {
+    format!(
+        "cannot expand the entity reference `&{entity};`; only the five XML \
+         predefines and character references are resolved"
+    )
 }
 
 /// Whether text outside the root element is only what XML allows there:
