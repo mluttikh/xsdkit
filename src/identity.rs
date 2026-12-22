@@ -304,6 +304,48 @@ pub(crate) struct Scope {
     pub refs: Vec<(Key, u32)>,
 }
 
+/// A key table on its way up from the element that built it.
+///
+/// A `keyref` is checked against the table its key has *at the `keyref`'s own
+/// element*, and that table holds what descendants built as well as what the
+/// key selected there. So a finished table is handed to the parent, one level
+/// at a time — a level at a time because two children may each hold the same
+/// key, and where they meet it stops identifying either node.
+pub(crate) struct Inherited {
+    pub constraint: IdcId,
+    /// Path length at the element this table now belongs to.
+    pub depth: usize,
+    pub keys: Vec<InheritedKey>,
+}
+
+pub(crate) struct InheritedKey {
+    pub key: Key,
+    /// Whether two children supplied it. Kept rather than removed, or a third
+    /// child would put it back.
+    pub clashes: bool,
+}
+
+impl Inherited {
+    /// Takes in what another child of the same element passed up.
+    pub(crate) fn merge(&mut self, from: Vec<Key>) {
+        // Only what was here before: keys within one child's table are
+        // distinct already.
+        let before = self.keys.len();
+        for key in from {
+            match self.keys[..before]
+                .iter_mut()
+                .find(|k| key_eq(&k.key, &key))
+            {
+                Some(k) => k.clashes = true,
+                None => self.keys.push(InheritedKey {
+                    key,
+                    clashes: false,
+                }),
+            }
+        }
+    }
+}
+
 /// A node the selector matched, whose fields are still filling in.
 pub(crate) struct Target {
     /// Which open scope selected it.

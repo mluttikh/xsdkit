@@ -1376,7 +1376,7 @@ IdConstrDefs/name00201m1/name00201m1_p.xml@1.1	valid	accept	-
 IdConstrDefs/targetns00101m1/targetNS00101m1_p.xml@1.0	valid	accept	-
 IdConstrDefs/targetns00101m1/targetNS00101m1_p.xml@1.1	valid	accept	-
 IdentityConstraint/s2_2_4ii01/s2_2_4ii01.xml@1.1	invalid	reject	XSD2015+XSD2016
-IdentityConstraint/s2_2_4ii02/s2_2_4ii02.xml@1.1	invalid	reject	XSD2014+XSD2016
+IdentityConstraint/s2_2_4ii02/s2_2_4ii02.xml@1.1	invalid	reject	XSD2014
 IdentityConstraint/s2_2_4ii03/s2_2_4ii03.xml@1.1	invalid	reject	XSD2014
 IdentityConstraint/s2_2_4v01/s2_2_4v01.xml@1.1	valid	skip	unreadable
 IdentityConstraint/s2_2_4v02/s2_2_4v02.xml@1.1	valid	skip	unreadable
