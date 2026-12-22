@@ -15,9 +15,9 @@ scored, because the working group marked its own expectation for them
 
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
-| valid schemas accepted | **99.8%** (4,563 / 4,573) | **99.8%** (5,238 / 5,248) |
-| invalid schemas rejected | **77.8%** (172 / 221) | **69.9%** (328 / 469) |
-| overall correct | **98.8%** (4,735 / 4,794) | **97.4%** (5,566 / 5,717) |
+| valid schemas accepted | **99.8%** (4,562 / 4,573) | **99.8%** (5,238 / 5,248) |
+| invalid schemas rejected | **78.7%** (174 / 221) | **70.8%** (332 / 469) |
+| overall correct | **98.8%** (4,736 / 4,794) | **97.4%** (5,570 / 5,717) |
 
 The two columns are reported apart because a single percentage across them
 would be an average of two different languages, true of neither.
@@ -31,7 +31,7 @@ library.**
 
 Reading a schema and judging a schema are different jobs. `xsdkit` does the
 first one very well: of the schemas a conforming processor must accept, it
-accepts all but ten in each language. It does the second one partially: it
+accepts all but eleven as XSD 1.0 and ten as XSD 1.1. It does the second one partially: it
 enforces some of the specification's *validity constraints* and not others, so
 **a schema `xsdkit` accepts is not thereby a valid schema**.
 
@@ -51,9 +51,15 @@ particle subsumption (the full *Derivation Valid (Restriction, Complex)* rule),
 XSD 1.1 assertions, and conditional type assignment. The first is a matter of
 finishing the remaining cases; the last two need an XPath 2.0 subset.
 
-### The twenty false rejections
+### The twenty-one false rejections
 
-Ten in each language — schemas that should load and do not. By the diagnostic
+Eleven as XSD 1.0 and ten as XSD 1.1 — schemas that should load and do not.
+The eleventh is `saxonData/Simple/simple045`, whose `[a-z-+]*` puts an
+unescaped hyphen in the middle of a class. XSD 1.1 allows that; XSD 1.0 §F.1
+says a `-` "is a valid character range only at the beginning or end of a
+positive character group", and the Microsoft regex tests expect exactly that
+split. The Saxon test names no version, so it is run as both. Of the other
+twenty, by the diagnostic
 that refuses them, six are a bare `XSD1201` unresolved reference in either
 version; two more report `XSD1201` alongside `XSD1101` (a resolver declining
 to fetch `xlink.xsd` over the network) or `XSD1001` (the entity-reference-loop
@@ -65,16 +71,16 @@ reference that caused it.
 
 ## Documents
 
-41,994 runs over 21,671 documents: a schema, the language it is read as, a
-document, and whether the document is valid. Sixty-four more are recorded and
+41,992 runs over 21,671 documents: a schema, the language it is read as, a
+document, and whether the document is valid. Sixty-six more are recorded and
 not scored: a schema that does not compile says nothing about the document,
 and two are `queried`.
 
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
-| valid documents accepted | **99.9%** (11,310 / 11,325) | **99.6%** (11,864 / 11,906) |
-| invalid documents rejected | **99.8%** (9,065 / 9,083) | **98.4%** (9,525 / 9,680) |
-| overall correct | **99.8%** (20,375 / 20,408) | **99.1%** (21,389 / 21,586) |
+| valid documents accepted | **99.9%** (11,309 / 11,324) | **99.6%** (11,864 / 11,906) |
+| invalid documents rejected | **99.8%** (9,064 / 9,082) | **98.4%** (9,525 / 9,680) |
+| overall correct | **99.8%** (20,373 / 20,406) | **99.1%** (21,389 / 21,586) |
 
 Here the rows are much closer, because validating a document against a model
 you already built is the part that is finished.

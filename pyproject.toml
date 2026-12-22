@@ -50,9 +50,10 @@ include = ["python/xsdkit/*.pyi", "python/xsdkit/py.typed"]
 # `pip install --group test`. IPython is here because the notebook tests
 # render through its own formatter rather than calling `_repr_html_`.
 # Hypothesis, lxml and xmlschema are for the differential tests, which compare
-# xsdkit with libxml2 and xmlschema on generated schemas; lxml has wheels for
-# every platform the release workflow tests a wheel on.
-test = ["pytest>=8", "ipython>=8", "hypothesis>=6", "lxml>=5", "xmlschema>=4"]
+# xsdkit with libxml2 and xmlschema on generated schemas, and elementpath is
+# xmlschema's pattern translator, which the pattern test uses directly; lxml
+# has wheels for every platform the release workflow tests a wheel on.
+test = ["pytest>=8", "ipython>=8", "hypothesis>=6", "lxml>=5", "xmlschema>=4", "elementpath>=5.1"]
 # stubtest checks the stub against the built module.
 typecheck = ["mypy>=2"]
 # Ruff, pinned exactly: its default rules change between releases, and what CI

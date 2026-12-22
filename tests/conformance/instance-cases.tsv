@@ -2,9 +2,9 @@
 #
 # set/group/document@version  expected  verdict  error-codes
 #
-# runs                      41994
-# not scored                64
-# as XSD 1.0   valid accepted 11310/11325   invalid rejected 9065/9083
+# runs                      41992
+# not scored                66
+# as XSD 1.0   valid accepted 11309/11324   invalid rejected 9064/9082
 # as XSD 1.1   valid accepted 11864/11906   invalid rejected 9525/9680
 #
 # Re-bless with XSDKIT_BLESS=1; see tests/w3c_suite.rs.
@@ -40680,9 +40680,9 @@ Simple/simple044/simple044.n01.xml@1.0	invalid	reject	XSD2004
 Simple/simple044/simple044.n01.xml@1.1	invalid	reject	XSD2004
 Simple/simple044/simple044.v01.xml@1.0	valid	accept	-
 Simple/simple044/simple044.v01.xml@1.1	valid	accept	-
-Simple/simple045/simple045.n01.xml@1.0	invalid	reject	XSD2004
+Simple/simple045/simple045.n01.xml@1.0	invalid	skip	schema
 Simple/simple045/simple045.n01.xml@1.1	invalid	reject	XSD2004
-Simple/simple045/simple045.v01.xml@1.0	valid	accept	-
+Simple/simple045/simple045.v01.xml@1.0	valid	skip	schema
 Simple/simple045/simple045.v01.xml@1.1	valid	accept	-
 Simple/simple046/simple046.n01.xml@1.0	invalid	reject	XSD2004
 Simple/simple046/simple046.n01.xml@1.1	invalid	reject	XSD2004

@@ -170,12 +170,33 @@ cannot express this.
   step that fails no longer takes the type's other steps with it.
 - **An unknown Unicode block matches every character, with a warning.** XSD
   1.1 §G.4.2.4 says so, and lets a processor refuse the name only at the
-  user's request. The block table is `src/regex/blocks.rs`, generated from the
-  `Blocks.txt` of the Unicode version the `regex` crate implements (16.0.0) by
+  user's request. XSD 1.0 lists its blocks, so read as 1.0 an unknown name is
+  an invalid pattern (`XSD1306`), which the W3C suite's `reK88` expects. The
+  block table is `src/regex/blocks.rs`, generated from the `Blocks.txt` of the
+  Unicode version the `regex` crate implements (16.0.0) by
   `scripts/generate-unicode-blocks.py`, plus the three Unicode 3.1 names XSD
   1.1 asks processors to keep. Bump it with the crate. A block is emitted as a
   class of its own, so `\P{IsX}` nests correctly inside `[...]`; the category
   names are XSD's fixed grammar, not whatever the `regex` crate accepts.
+- **A translated pattern means what the XSD one means, part by part.** Every
+  escape is translated once, the same inside a class and out, and anything
+  that names a set is emitted as a bracketed class or a `\p{…}`, which reads
+  the same on its own and nested: `[a\D]` became `[a^0-9]`, a literal `^`,
+  when negated escapes were spliced into a class as contents. A literal is
+  escaped whenever the crate gives it a meaning — `&&`, `--` and `~~` are set
+  operations inside its classes. `.` is `[^\n\r]`, `\d` is `\p{Nd}` and `\w`
+  is `[^\p{P}\p{Z}\p{C}]`, never the crate's own. A subtraction nests both
+  sides whole, `[[^G]&&[^[C]]]`, so each negation stays on its own set.
+  Nothing outside XSD's grammar is read as a literal: a quantifier with
+  nothing to repeat is refused, so `.*?` and `(?:a)` are invalid patterns
+  rather than ones that quietly want a `?`. Hyphens in a class follow XSD 1.1
+  §G.4.1, and read as 1.0 an unescaped `-` may only open or close the group,
+  as XSD 1.0 §F.1 says; the translator is told the version for that and for
+  unknown blocks, and nothing else differs.
+  `python/tests/test_pattern_differential.py` checks generated patterns
+  against libxml2 and elementpath by vote, since each is wrong somewhere the
+  other is not, and its docstring lists what both get wrong and so is not
+  generated.
 - **The innermost enumeration wins**; a restriction may only narrow.
 - **Chameleon includes** key the document cache on `(uri, coerced_ns)`, never
   on `uri` alone. The same file yields different components per includer.
@@ -551,8 +572,8 @@ over both would be an average of two different languages:
 
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
-| valid schemas accepted | **99.8%** (4,563/4,573) | **99.8%** (5,238/5,248) |
-| invalid schemas rejected | **77.8%** (172/221) | **69.9%** (328/469) |
+| valid schemas accepted | **99.8%** (4,562/4,573) | **99.8%** (5,238/5,248) |
+| invalid schemas rejected | **78.7%** (174/221) | **70.8%** (332/469) |
 
 The single figure this replaced was 66.5%, and the difference is not a change
 in the code: it was an average over a mix of 1.0 and 1.1 runs, which is a
@@ -611,13 +632,13 @@ rule id to `fixtures::COVERED` and setting the `fixtures` column in the table;
 the gate requires the two to agree, and requires the rule not to be one the
 table says is unenforced.
 
-The instance half — 21,671 documents, 41,994 runs across the two versions —
+The instance half — 21,671 documents, 41,992 runs across the two versions —
 splits the same way:
 
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
-| valid documents accepted | **99.9%** (11,310/11,325) | **99.6%** (11,864/11,906) |
-| invalid documents rejected | **99.8%** (9,065/9,083) | **98.4%** (9,525/9,680) |
+| valid documents accepted | **99.9%** (11,309/11,324) | **99.6%** (11,864/11,906) |
+| invalid documents rejected | **99.8%** (9,064/9,082) | **98.4%** (9,525/9,680) |
 
 15 false alarms under 1.0 against 42 under 1.1, which is the same story: the
 1.1-only sets are the features that are not there yet.

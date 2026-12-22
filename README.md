@@ -296,8 +296,8 @@ versions read as each, 10,511 runs in all:
 
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
-| valid schemas accepted | **99.8%** (4,563 / 4,573) | **99.8%** (5,238 / 5,248) |
-| invalid schemas rejected | **77.8%** (172 / 221) | **69.9%** (328 / 469) |
+| valid schemas accepted | **99.8%** (4,562 / 4,573) | **99.8%** (5,238 / 5,248) |
+| invalid schemas rejected | **78.7%** (174 / 221) | **70.8%** (332 / 469) |
 
 The gap is the honest description of what this is. `xsdkit` reads real
 schemas well; it enforces some of the specification's *validity constraints*
@@ -306,13 +306,13 @@ rule by rule — so a schema it accepts is not thereby a valid schema. If you
 need a conformance checker, use Xerces or Saxon; if you need to read a schema
 that already works, this is built for that.
 
-Document validation is the other half of the suite — 41,994 runs over 21,671
+Document validation is the other half of the suite — 41,992 runs over 21,671
 documents:
 
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
-| valid documents accepted | **99.9%** (11,310 / 11,325) | **99.6%** (11,864 / 11,906) |
-| invalid documents rejected | **99.8%** (9,065 / 9,083) | **98.4%** (9,525 / 9,680) |
+| valid documents accepted | **99.9%** (11,309 / 11,324) | **99.6%** (11,864 / 11,906) |
+| invalid documents rejected | **99.8%** (9,064 / 9,082) | **98.4%** (9,525 / 9,680) |
 
 ```bash
 scripts/fetch-w3c-suite.sh /tmp/xsdtests     # the commit the baselines describe

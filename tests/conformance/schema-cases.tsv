@@ -4,8 +4,8 @@
 #
 # runs                      10511
 # not scored (queried)      4
-# as XSD 1.0   valid accepted 4563/4573   invalid rejected 172/221
-# as XSD 1.1   valid accepted 5238/5248   invalid rejected 328/469
+# as XSD 1.0   valid accepted 4562/4573   invalid rejected 174/221
+# as XSD 1.1   valid accepted 5238/5248   invalid rejected 332/469
 # accepted as 1.0 and rejected as 1.1: 0, of 4786 groups run as both
 #
 # Re-bless with XSDKIT_BLESS=1; see tests/w3c_suite.rs.
@@ -9361,7 +9361,7 @@ PrecisionDecimalTests/d3_3_4si19@1.1	invalid	reject	XSD1307
 PrecisionDecimalTests/d3_3_4si20@1.1	invalid	reject	XSD1305
 PrecisionDecimalTests/d3_3_4si21@1.1	invalid	reject	XSD1306
 PrecisionDecimalTests/d3_3_4si22@1.1	invalid	accept	-
-PrecisionDecimalTests/d3_3_4si23@1.1	invalid	accept	-
+PrecisionDecimalTests/d3_3_4si23@1.1	invalid	reject	XSD1306
 PrecisionDecimalTests/d3_3_4si24@1.1	invalid	accept	-
 PrecisionDecimalTests/d3_3_4si25@1.1	invalid	reject	XSD1307
 PrecisionDecimalTests/d3_3_4si26@1.1	invalid	reject	XSD1307
@@ -9727,15 +9727,15 @@ Simple/simple022@1.0	valid	accept	-
 Simple/simple022@1.1	valid	accept	-
 Simple/simple040@1.0	valid	accept	-
 Simple/simple040@1.1	valid	accept	-
-Simple/simple041@1.0	invalid	accept	-
-Simple/simple041@1.1	invalid	accept	-
-Simple/simple042@1.0	invalid	accept	-
-Simple/simple042@1.1	invalid	accept	-
+Simple/simple041@1.0	invalid	reject	XSD1306
+Simple/simple041@1.1	invalid	reject	XSD1306
+Simple/simple042@1.0	invalid	reject	XSD1306
+Simple/simple042@1.1	invalid	reject	XSD1306
 Simple/simple043@1.0	valid	accept	-
 Simple/simple043@1.1	valid	accept	-
 Simple/simple044@1.0	valid	accept	-
 Simple/simple044@1.1	valid	accept	-
-Simple/simple045@1.0	valid	accept	-
+Simple/simple045@1.0	valid	reject	XSD1306
 Simple/simple045@1.1	valid	accept	-
 Simple/simple046@1.0	valid	accept	-
 Simple/simple046@1.1	valid	accept	-
@@ -10235,7 +10235,7 @@ dateTimeStamp/d3_4_28si11@1.1	invalid	accept	-
 dateTimeStamp/d3_4_28si12@1.1	invalid	reject	XSD1307
 dateTimeStamp/d3_4_28si13@1.1	invalid	reject	XSD1306
 dateTimeStamp/d3_4_28si14@1.1	invalid	accept	-
-dateTimeStamp/d3_4_28si15@1.1	invalid	accept	-
+dateTimeStamp/d3_4_28si15@1.1	invalid	reject	XSD1306
 dateTimeStamp/d3_4_28si16@1.1	invalid	reject	XSD1307
 dateTimeStamp/d3_4_28si17@1.1	invalid	reject	XSD1306+XSD1307
 dateTimeStamp/d3_4_28v01@1.1	valid	accept	-
