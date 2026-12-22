@@ -988,3 +988,66 @@ fn an_unresolved_extension_base_adds_no_ambiguity() {
     assert!(codes.contains(&"XSD1201"), "{codes:?}");
     assert!(!codes.contains(&"XSD1304"), "{codes:?}");
 }
+
+/// `minOccurs="0"` on the `xs:all` itself makes the *group* optional: nothing
+/// at all is fine, and so is every required member, but not some of them. The
+/// particle's own bound was dropped, so empty content was rejected.
+#[test]
+fn an_optional_xs_all_admits_nothing_or_everything_required() {
+    for body in [
+        r#"<xs:all minOccurs="0">
+             <xs:element name="a" type="xs:string"/>
+             <xs:element name="b" type="xs:string"/>
+             <xs:element name="c" type="xs:string" minOccurs="0"/>
+           </xs:all>"#,
+        r#"<xs:group ref="tns:G" minOccurs="0"/>"#,
+    ] {
+        let s = build(&format!(
+            r#"<xs:group name="G"><xs:all>
+                 <xs:element name="a" type="xs:string"/>
+                 <xs:element name="b" type="xs:string"/>
+                 <xs:element name="c" type="xs:string" minOccurs="0"/>
+               </xs:all></xs:group>
+               <xs:complexType name="T">{body}</xs:complexType>"#
+        ));
+        let t = s.type_id(Some(NS), "T").unwrap();
+        assert!(s.content_model(t).unwrap().is_nullable());
+
+        let accepts = |names: &[&str]| {
+            let mut m = s.match_content(t).unwrap();
+            names.iter().all(|n| m.step(s.qname(Some(NS), n).unwrap())) && m.accepts_end()
+        };
+        assert!(accepts(&[]));
+        assert!(accepts(&["b", "a"]));
+        assert!(accepts(&["c", "b", "a"]));
+        assert!(!accepts(&["a"]), "a started group has to be finished");
+        assert!(!accepts(&["c"]), "an optional member starts it too");
+
+        // A column derived from any member is nullable, and both ways of
+        // asking have to say so.
+        for child in s.children(t) {
+            assert!(child.optional);
+            assert!(s.child_is_optional(t, child.element));
+        }
+    }
+}
+
+/// A reference to an `xs:all` group that occurs zero times is no content.
+#[test]
+fn an_xs_all_that_never_occurs_admits_nothing() {
+    let s = build(
+        r#"<xs:group name="G"><xs:all>
+             <xs:element name="a" type="xs:string"/>
+           </xs:all></xs:group>
+           <xs:complexType name="T">
+             <xs:group ref="tns:G" minOccurs="0" maxOccurs="0"/>
+           </xs:complexType>"#,
+    );
+    let t = s.type_id(Some(NS), "T").unwrap();
+    assert!(s.match_content(t).unwrap().accepts_end());
+    assert!(
+        !s.match_content(t)
+            .unwrap()
+            .step(s.qname(Some(NS), "a").unwrap())
+    );
+}

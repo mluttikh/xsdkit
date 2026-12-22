@@ -2872,3 +2872,107 @@ fn a_prefix_nothing_declares_is_reported() {
     );
     valid(&open, r#"<e xmlns="urn:example" xml:lang="en"/>"#);
 }
+
+/// A reference the reader cannot resolve is as fatal in an attribute as it is
+/// in text. The value became the empty string instead, so the document
+/// validated and the reader was handed a value nobody wrote.
+#[test]
+fn an_unresolvable_reference_in_an_attribute_is_reported() {
+    let s = schema(
+        r#"<xs:element name="e"><xs:complexType>
+             <xs:attribute name="a" type="xs:string"/>
+           </xs:complexType></xs:element>"#,
+    );
+    for (value, names) in [
+        ("x&foo;y", "&foo;"),
+        ("&foo;", "&foo;"),
+        ("a & b", "&"),
+        ("&#0;", "reference"),
+        ("&#xZZ;", "reference"),
+    ] {
+        let d = check(&s, &format!(r#"<e xmlns="urn:example" a="{value}"/>"#));
+        let first = d
+            .errors()
+            .next()
+            .unwrap_or_else(|| panic!("{value} was accepted"));
+        assert_eq!(first.code, DiagCode::MalformedXml, "{value}: {d}");
+        assert!(
+            first.message.contains("`a`") && first.message.contains(names),
+            "{value}: {}",
+            first.message
+        );
+    }
+    // What XML does define still resolves.
+    valid(
+        &s,
+        r#"<e xmlns="urn:example" a="&amp;&lt;&gt;&quot;&apos;&#233;&#xE9;"/>"#,
+    );
+}
+
+/// `processContents` defaults to `strict`. Read as `lax`, a bare `xs:any`
+/// accepted content nothing declares.
+#[test]
+fn a_wildcard_is_strict_unless_it_says_otherwise() {
+    let s = schema(
+        r#"<xs:element name="known" type="xs:int"/>
+           <xs:attribute name="known" type="xs:int"/>
+           <xs:element name="e"><xs:complexType>
+             <xs:sequence><xs:any minOccurs="0"/></xs:sequence>
+             <xs:anyAttribute/>
+           </xs:complexType></xs:element>"#,
+    );
+    valid(
+        &s,
+        r#"<e xmlns="urn:example" xmlns:t="urn:example" t:known="1"><known>1</known></e>"#,
+    );
+    invalid(
+        &s,
+        r#"<e xmlns="urn:example"><unknown/></e>"#,
+        DiagCode::ElementNotDeclared,
+    );
+    invalid(
+        &s,
+        r#"<e xmlns="urn:example" unknown="1"/>"#,
+        DiagCode::AttributeNotAllowed,
+    );
+}
+
+/// `form` on a declaration overrides the document's default in both
+/// directions. Only `qualified` was read, so `unqualified` under a qualified
+/// default changed nothing: the right document was rejected and the wrong one
+/// accepted.
+#[test]
+fn form_overrides_the_documents_default_in_both_directions() {
+    let build = |default: &str, form: &str| {
+        let xsd = format!(
+            r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                          targetNamespace="{NS}" elementFormDefault="{default}"
+                          attributeFormDefault="{default}">
+                 <xs:element name="e"><xs:complexType>
+                   <xs:sequence><xs:element name="c" type="xs:int" {form}/></xs:sequence>
+                   <xs:attribute name="a" type="xs:int" use="required" {form}/>
+                 </xs:complexType></xs:element></xs:schema>"#
+        );
+        SchemaSetBuilder::new()
+            .text(xsd, "mem://form.xsd")
+            .compile()
+            .into_result()
+            .unwrap_or_else(|d| panic!("{d}"))
+    };
+    let qualified = r#"<t:e xmlns:t="urn:example" t:a="1"><t:c>1</t:c></t:e>"#;
+    let unqualified = r#"<t:e xmlns:t="urn:example" a="1"><c>1</c></t:e>"#;
+
+    for (default, form, right, wrong) in [
+        ("qualified", r#"form="unqualified""#, unqualified, qualified),
+        ("unqualified", r#"form="qualified""#, qualified, unqualified),
+        ("qualified", "", qualified, unqualified),
+        ("unqualified", "", unqualified, qualified),
+    ] {
+        let s = build(default, form);
+        valid(&s, right);
+        assert!(
+            check(&s, wrong).has_errors(),
+            "default {default} with `{form}` accepted {wrong}"
+        );
+    }
+}

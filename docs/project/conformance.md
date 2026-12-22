@@ -15,9 +15,9 @@ scored, because the working group marked its own expectation for them
 
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
-| valid schemas accepted | **99.8%** (4,563 / 4,573) | **99.8%** (5,238 / 5,248) |
-| invalid schemas rejected | **77.8%** (172 / 221) | **69.9%** (328 / 469) |
-| overall correct | **98.8%** (4,735 / 4,794) | **97.4%** (5,566 / 5,717) |
+| valid schemas accepted | **99.8%** (4,562 / 4,573) | **99.8%** (5,238 / 5,248) |
+| invalid schemas rejected | **78.7%** (174 / 221) | **70.8%** (332 / 469) |
+| overall correct | **98.8%** (4,736 / 4,794) | **97.4%** (5,570 / 5,717) |
 
 The two columns are reported apart because a single percentage across them
 would be an average of two different languages, true of neither.
@@ -31,7 +31,7 @@ library.**
 
 Reading a schema and judging a schema are different jobs. `xsdkit` does the
 first one very well: of the schemas a conforming processor must accept, it
-accepts all but ten in each language. It does the second one partially: it
+accepts all but eleven as XSD 1.0 and ten as XSD 1.1. It does the second one partially: it
 enforces some of the specification's *validity constraints* and not others, so
 **a schema `xsdkit` accepts is not thereby a valid schema**.
 
@@ -51,9 +51,15 @@ particle subsumption (the full *Derivation Valid (Restriction, Complex)* rule),
 XSD 1.1 assertions, and conditional type assignment. The first is a matter of
 finishing the remaining cases; the last two need an XPath 2.0 subset.
 
-### The twenty false rejections
+### The twenty-one false rejections
 
-Ten in each language — schemas that should load and do not. By the diagnostic
+Eleven as XSD 1.0 and ten as XSD 1.1 — schemas that should load and do not.
+The eleventh is `saxonData/Simple/simple045`, whose `[a-z-+]*` puts an
+unescaped hyphen in the middle of a class. XSD 1.1 allows that; XSD 1.0 §F.1
+says a `-` "is a valid character range only at the beginning or end of a
+positive character group", and the Microsoft regex tests expect exactly that
+split. The Saxon test names no version, so it is run as both. Of the other
+twenty, by the diagnostic
 that refuses them, six are a bare `XSD1201` unresolved reference in either
 version; two more report `XSD1201` alongside `XSD1101` (a resolver declining
 to fetch `xlink.xsd` over the network) or `XSD1001` (the entity-reference-loop
@@ -65,37 +71,37 @@ reference that caused it.
 
 ## Documents
 
-41,994 runs over 21,671 documents: a schema, the language it is read as, a
-document, and whether the document is valid. Sixty-four more are recorded and
+41,992 runs over 21,671 documents: a schema, the language it is read as, a
+document, and whether the document is valid. Sixty-six more are recorded and
 not scored: a schema that does not compile says nothing about the document,
 and two are `queried`.
 
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
-| valid documents accepted | **99.9%** (11,310 / 11,325) | **99.6%** (11,864 / 11,906) |
-| invalid documents rejected | **99.8%** (9,065 / 9,083) | **98.4%** (9,525 / 9,680) |
-| overall correct | **99.8%** (20,375 / 20,408) | **99.1%** (21,389 / 21,586) |
+| valid documents accepted | **99.9%** (11,311 / 11,324) | **99.7%** (11,866 / 11,906) |
+| invalid documents rejected | **99.8%** (9,066 / 9,082) | **98.4%** (9,527 / 9,680) |
+| overall correct | **99.9%** (20,377 / 20,406) | **99.1%** (21,393 / 21,586) |
 
 Here the rows are much closer, because validating a document against a model
 you already built is the part that is finished.
 
-The false alarms are 15 as 1.0 and 42 as 1.1, and they are not that many
+The false alarms are 13 as 1.0 and 40 as 1.1, and they are not that many
 separate bugs. Grouped by the diagnostics we wrongly emit — counted from
 `tests/conformance/instance-cases.tsv`, which records the codes for every run,
 so this table is read off the gate rather than assembled by hand:
 
 | Diagnostics | as 1.0 | as 1.1 | Cause |
 |---|---|---|---|
-| `XSD2002`+`XSD2003` unexpected element, then incomplete content | 1 | 16 | As 1.1, features this version does not claim in full — `openContent` 6, `xs:all` 5, assertions and conditional type assignment 2 each — plus one `ElemDecl` case that fails in both versions |
+| `XSD2002`+`XSD2003` unexpected element, then incomplete content | — | 15 | Features this version does not claim in full — `openContent` 6, `xs:all` 5, assertions and conditional type assignment 2 each |
 | `XSD2008` bad `xsi:type` | 5 | 6 | Scattered; one reports `XSD2001` too |
 | `XSD2001` element not declared | 5 | 5 | Scattered |
 | `XSD2006` missing required attribute | — | 5 | Scattered |
-| `XSD2005` attribute not allowed | 1 | 5 | Scattered |
+| `XSD2005` attribute not allowed | — | 4 | Scattered |
 | `XSD2004` invalid value | 3 | 2 | Scattered |
 | `XSD2011` duplicate `xs:ID` | — | 3 | Two are the deliberate disagreement below |
 
 As 1.1, the largest group is features this version does not claim in full. As
-1.0, the 15 are scattered.
+1.0, the 13 are scattered.
 
 Two of the false *alarms* are a deliberate disagreement. `saxonData/Id`'s
 `id003.v01` and `id004.v01` put the same `xs:ID` value on two sibling elements
@@ -105,7 +111,7 @@ to a value satisfies both, so this follows the specification and reports the
 duplicate. Both are 1.1-only groups, which is why that row is empty in the 1.0
 column.
 
-The false *acceptances* — invalid documents we pass — are 18 as 1.0 and 155
+The false *acceptances* — invalid documents we pass — are 16 as 1.0 and 153
 as 1.1, and by test set they are mostly the two features this version stores
 and never evaluates. XSD 1.1 **assertions** are 67 of them (`Assert` 43,
 `assertion` 24) and **conditional type assignment** 24 (`CTA` 19,

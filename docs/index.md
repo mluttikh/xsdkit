@@ -118,8 +118,8 @@ Schema Test Suite on every change.
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
 | valid schemas accepted | **99.8%** | **99.8%** |
-| invalid schemas rejected | **77.8%** | **69.9%** |
-| documents judged correctly | **99.8%** | **99.0%** |
+| invalid schemas rejected | **78.7%** | **70.8%** |
+| documents judged correctly | **99.9%** | **99.1%** |
 
 The gap in the second row is the honest description of what this is.
 `xsdkit` reads real schemas well; it enforces some of the specification's

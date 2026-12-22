@@ -353,7 +353,11 @@ fn the_steps_that_compile_still_apply_beside_one_that_does_not() {
 /// keeps a schema written against a newer Unicode loading on an older one.
 #[test]
 fn an_unknown_block_is_a_warning_and_matches_everything() {
-    let compiled = build_as(Conformance::Strict, &pattern_type("\\p{IsKlingon}+"));
+    let compiled = SchemaSetBuilder::new()
+        .version(Version::Xsd11)
+        .conformance(Conformance::Strict)
+        .text(schema(&pattern_type("\\p{IsKlingon}+")), "mem://main.xsd")
+        .compile();
     assert!(
         !compiled.diagnostics.has_errors(),
         "{}",
@@ -372,6 +376,23 @@ fn an_unknown_block_is_a_warning_and_matches_everything() {
     let s = compiled.schemas;
     let t = s.type_id(Some(NS), "T").expect("T");
     assert!(s.value_validator().validate(t, "anything at all").is_ok());
+}
+
+/// XSD 1.0 names its blocks, so a name outside the list is not a block escape
+/// and the pattern is not a regular expression. The W3C suite's `reK88`
+/// expects exactly that split between the versions.
+#[test]
+fn an_unknown_block_is_an_error_in_xsd_1_0() {
+    let d = SchemaSetBuilder::new()
+        .version(Version::Xsd10)
+        .text(schema(&pattern_type("\\p{IsKlingon}+")), "mem://main.xsd")
+        .compile()
+        .diagnostics;
+    assert!(
+        d.errors()
+            .any(|e| e.code == DiagCode::InvalidFacetValue && e.message.contains("IsKlingon")),
+        "{d}"
+    );
 }
 
 /// A block outside the 27 the table used to list. It failed to translate,

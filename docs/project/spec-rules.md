@@ -69,7 +69,7 @@ enforced by a check nobody has ever seen fire.
 | [Element Default Valid (Immediate)](https://www.w3.org/TR/xmlschema11-1/#cos-valid-default) | yes | `src/declarations.rs` — an element's default or fixed against its own type |  |
 | [Fields Value OK](https://www.w3.org/TR/xmlschema11-1/#c-fields-xpaths) | yes | `src/identity.rs` — as above, with the attribute step a field may end on |  |
 | [Identity-constraint Definition Properties Correct](https://www.w3.org/TR/xmlschema11-1/#c-props-correct) | partial | `src/load.rs` — clause 1 by construction; clause 2, a keyref's field count matching its key's, is not checked |  |
-| [Model Group Correct](https://www.w3.org/TR/xmlschema11-1/#mg-props-correct) | yes | `src/compile.rs` — clause 2, no circular groups, via check_cycles |  |
+| [Model Group Correct](https://www.w3.org/TR/xmlschema11-1/#mg-props-correct) | yes | `src/compile.rs` — clause 2, no circular groups, via bound_model_groups |  |
 | [Model Group Definition Properties Correct](https://www.w3.org/TR/xmlschema11-1/#mgd-props-correct) | by construction | `src/load.rs` — property-tableau conformance only, and check_representation rejects a definition that is not exactly one model group |  |
 | [Notation Declaration Correct](https://www.w3.org/TR/xmlschema11-1/#n-props-correct) | by construction | `src/model.rs` — property-tableau conformance only |  |
 | [Particle Correct](https://www.w3.org/TR/xmlschema11-1/#p-props-correct) | yes | `src/load.rs` — minOccurs <= maxOccurs |  |
