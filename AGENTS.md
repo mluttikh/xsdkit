@@ -197,6 +197,11 @@ cannot express this.
   against libxml2 and elementpath by vote, since each is wrong somewhere the
   other is not, and its docstring lists what both get wrong and so is not
   generated.
+- **A pattern is matched over a compressed alphabet** (`src/regex/alphabet.rs`):
+  characters it cannot tell apart share a symbol, and the value is rewritten
+  before matching. Spelled out, `\w{1,255}` needed 16 MiB and was refused.
+  Never print an `Hir` to get a pattern back: `regex-syntax` writes `(?:a+)?`
+  as `a+?`, which is a lazy `a+`.
 - **The innermost enumeration wins**; a restriction may only narrow.
 - **Chameleon includes** key the document cache on `(uri, coerced_ns)`, never
   on `uri` alone. The same file yields different components per includer.

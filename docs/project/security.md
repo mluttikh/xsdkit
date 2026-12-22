@@ -42,6 +42,7 @@ Every unbounded thing has a bound.
 | `max_depth` | 256 | A schema document nested deeply enough to overflow the stack |
 | Instance nesting | 10,000, fixed | A document being validated nested past what the reader counts |
 | Include nesting depth | 64, fixed | An include chain that never ends |
+| Pattern nesting | 250, fixed | A pattern nested deeply enough to overflow the stack |
 | Cycle guards | — | Circular includes, derivations, substitutions, structural cycles |
 
 ```python,ignore
@@ -73,6 +74,11 @@ XSD's pattern language is not PCRE. Patterns are transpiled to the `regex`
 crate, which has no backtracking and therefore no catastrophic-backtracking
 class of denial of service — a pattern is linear in the input, whatever it
 looks like. A pattern is also one of the fuzz targets.
+
+Patterns are compiled over a reduced alphabet: characters that no part of the
+pattern tells apart become one symbol. A bounded Unicode class such as
+`\w{1,255}` therefore costs a few bytes a repetition, where spelling the class
+out each time took 16 MiB.
 
 The `regex` crate does cap how large a compiled expression may grow, so a
 valid pattern such as `(a{1000}){1000}` can be refused. That is reported as
