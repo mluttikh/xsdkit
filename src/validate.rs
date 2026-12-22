@@ -26,6 +26,7 @@ use crate::datatypes::{Builtin, FacetSet, Variety, WhiteSpace};
 use crate::model::{Schemas, TypeDefinition, TypeId};
 use crate::regex::{PatternError, PatternStep, Patterns, StepError};
 use crate::values::{self, FacetViolation, Value, ValueError};
+use fxhash::FxHashSet;
 use std::fmt;
 
 /// Why a value is not valid against a type.
@@ -88,7 +89,27 @@ struct Prepared {
     patterns: Patterns,
     item: Option<TypeId>,
     members: Vec<TypeId>,
+    /// What an enumeration on a list or union permits, parsed.
+    ///
+    /// Parsed once and not per value checked. That is not only the time it
+    /// saves: checking a literal means checking it against the member types,
+    /// whose own enumerations then check theirs, so a chain of restricted
+    /// unions multiplied the work at every link.
+    ///
+    /// `None` beside an enumeration means it is still being parsed, which
+    /// only a type that contains itself can come across.
+    permitted: Option<Vec<Value>>,
 }
+
+/// The lists and unions already tried for one lexical form, on the way to one
+/// answer.
+///
+/// A union asks each member about the same text, and members may be unions
+/// that share members of their own, so without this a type was tried once per
+/// path to it — doubling at each of a few dozen nested unions. A type that
+/// has refused the text will refuse it again, and one still being asked can
+/// only be reached from itself, where it has nothing to add.
+type Tried = Vec<TypeId>;
 
 /// Why a pattern a schema declares is not enforced as it was written.
 #[derive(Clone, Debug)]
@@ -164,7 +185,7 @@ impl PreparedTypes {
             }
         }
 
-        let types = (0..n)
+        let types: Vec<Option<Prepared>> = (0..n)
             .map(|i| {
                 let id = TypeId::from_index(i);
                 schemas[id].as_simple()?;
@@ -188,15 +209,65 @@ impl PreparedTypes {
                     patterns,
                     item,
                     members,
+                    permitted: None,
                 })
             })
             .collect();
 
-        Self {
+        let mut prepared = Self {
             types,
             pattern_errors,
             pattern_issues,
+        };
+        // A literal is checked against the item or member types, so theirs
+        // come first.
+        for id in prepared.contents_first() {
+            let permitted = ValueValidator {
+                schemas,
+                prepared: &prepared,
+            }
+            .parse_enumeration(id);
+            if let Some(p) = prepared.types[id.index()].as_mut() {
+                p.permitted = permitted;
+            }
         }
+        prepared
+    }
+
+    /// The lists and unions, each after the types it is built from. One that
+    /// contains itself is entered somewhere.
+    fn contents_first(&self) -> Vec<TypeId> {
+        let contents = |id: TypeId| -> Vec<TypeId> {
+            self.types
+                .get(id.index())
+                .and_then(Option::as_ref)
+                .map(|p| {
+                    p.item
+                        .into_iter()
+                        .chain(p.members.iter().copied())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let mut seen = vec![false; self.types.len()];
+        let mut order = Vec::new();
+        // An explicit stack: how far types nest is up to the schema.
+        for i in 0..self.types.len() {
+            let mut stack = vec![(TypeId::from_index(i), false)];
+            while let Some((id, done)) = stack.pop() {
+                if done {
+                    order.push(id);
+                } else if seen.get(id.index()) == Some(&false) {
+                    seen[id.index()] = true;
+                    let inner = contents(id);
+                    if !inner.is_empty() {
+                        stack.push((id, true));
+                        stack.extend(inner.into_iter().rev().map(|t| (t, false)));
+                    }
+                }
+            }
+        }
+        order
     }
 }
 
@@ -252,7 +323,39 @@ impl<'a> ValueValidator<'a> {
         lexical: &str,
         ns: &dyn values::Namespaces,
     ) -> Result<Value, ValidationError> {
-        self.validate_within(ty, lexical, 0, ns)
+        self.validate_within(ty, lexical, 0, ns, &mut Tried::new())
+    }
+
+    /// The values an enumeration on a list or union permits.
+    ///
+    /// An enumeration there names whole lists, or values of any member, so
+    /// each literal has to be parsed as one. `check_facets` cannot: it has no
+    /// item or member types, and comparing a list against a string rejects
+    /// every value.
+    fn parse_enumeration(&self, ty: TypeId) -> Option<Vec<Value>> {
+        let p = self.prepared.types.get(ty.index())?.as_ref()?;
+        let literals = p.facets.enumeration.as_ref()?;
+        // The literals came from the schema, so their prefixes resolve there.
+        let ns = &p.facets.namespaces;
+        let mut out = Vec::with_capacity(literals.len());
+        for lex in literals {
+            match (p.variety, p.item) {
+                (Variety::List, Some(item)) => {
+                    let items = lex
+                        .split_whitespace()
+                        .map(|tok| self.validate_within(item, tok, 1, ns, &mut Tried::new()))
+                        .collect::<Result<Vec<_>, _>>();
+                    out.extend(items.ok().map(Value::List));
+                }
+                (Variety::Union, _) => {
+                    out.extend(p.members.iter().filter_map(|m| {
+                        self.validate_within(*m, lex, 1, ns, &mut Tried::new()).ok()
+                    }))
+                }
+                _ => return None,
+            }
+        }
+        Some(out)
     }
 
     /// The recursion behind [`Self::validate`], carrying how deep it is.
@@ -269,6 +372,7 @@ impl<'a> ValueValidator<'a> {
         lexical: &str,
         depth: u32,
         ns: &dyn values::Namespaces,
+        tried: &mut Tried,
     ) -> Result<Value, ValidationError> {
         if depth > 64 {
             return Err(ValidationError::CircularType);
@@ -279,8 +383,8 @@ impl<'a> ValueValidator<'a> {
 
         match p.variety {
             Variety::Atomic => self.atomic(p, lexical, ns),
-            Variety::List => self.list(p, lexical, depth, ns),
-            Variety::Union => self.union(p, lexical, depth, ns),
+            Variety::List => self.list(p, lexical, depth, ns, tried),
+            Variety::Union => self.union(p, lexical, depth, ns, tried),
         }
     }
 
@@ -319,6 +423,7 @@ impl<'a> ValueValidator<'a> {
         lexical: &str,
         depth: u32,
         ns: &dyn values::Namespaces,
+        tried: &mut Tried,
     ) -> Result<Value, ValidationError> {
         let normalized = p.white_space.normalize(lexical);
         values::check_patterns(normalized.as_ref(), &p.patterns).map_err(ValidationError::Facet)?;
@@ -328,24 +433,23 @@ impl<'a> ValueValidator<'a> {
         };
         let items = normalized
             .split_whitespace()
-            .map(|tok| self.validate_within(item, tok, depth + 1, ns))
+            .map(|tok| {
+                if tok == lexical {
+                    // One item spelling the whole list asks the same question
+                    // again, so what was tried for the list still counts.
+                    self.validate_within(item, tok, depth + 1, ns, tried)
+                } else {
+                    self.validate_within(item, tok, depth + 1, ns, &mut Tried::new())
+                }
+            })
             .collect::<Result<Vec<_>, _>>()?;
+        let value = Value::List(items);
 
-        // An enumeration on a list names whole lists, so each literal has to
-        // be parsed as one and compared item by item. `check_facets` cannot:
-        // it has no item type, and comparing a list against a string rejects
-        // every value.
         if let Some(allowed) = &p.facets.enumeration {
-            // The literals came from the schema, so their prefixes resolve
-            // there; only `items` above came from the document.
-            let schema_ns = &p.facets.namespaces;
-            let matched = allowed.iter().any(|lex| {
-                lex.split_whitespace()
-                    .map(|tok| self.validate_within(item, tok, depth + 1, schema_ns))
-                    .collect::<Result<Vec<_>, _>>()
-                    .is_ok_and(|want| want == items)
-            });
-            if !matched {
+            let Some(permitted) = &p.permitted else {
+                return Err(ValidationError::CircularType);
+            };
+            if !permitted.contains(&value) {
                 return Err(ValidationError::Facet(FacetViolation {
                     facet: "enumeration",
                     message: format!(
@@ -357,7 +461,6 @@ impl<'a> ValueValidator<'a> {
             }
         }
 
-        let value = Value::List(items);
         // A list's own length facets count items, which `facet_length` knows.
         values::check_facets(&value, &p.facets, Builtin::String).map_err(ValidationError::Facet)?;
         Ok(value)
@@ -369,27 +472,36 @@ impl<'a> ValueValidator<'a> {
         lexical: &str,
         depth: u32,
         ns: &dyn values::Namespaces,
+        tried: &mut Tried,
     ) -> Result<Value, ValidationError> {
         // Declaration order decides which member the value belongs to, not
         // just whether it is valid at all.
         for &member in &p.members {
-            if let Ok(v) = self.validate_within(member, lexical, depth + 1, ns) {
+            if tried.contains(&member) {
+                continue;
+            }
+            // An atomic type leads nowhere, so there is nothing to save.
+            let nests = self.variety(member) != Some(Variety::Atomic);
+            if nests {
+                tried.push(member);
+            }
+            if let Ok(v) = self.validate_within(member, lexical, depth + 1, ns, tried) {
+                // It took the text, so it may again: only this union's own
+                // facets, below, can still refuse the value.
+                if nests {
+                    tried.retain(|t| *t != member);
+                }
                 // The union's own facets still apply on top of the member's.
                 if !p.patterns.is_empty() {
                     let normalized = p.white_space.normalize(lexical);
                     values::check_patterns(normalized.as_ref(), &p.patterns)
                         .map_err(ValidationError::Facet)?;
                 }
-                if let Some(allowed) = &p.facets.enumeration {
-                    let schema_ns = &p.facets.namespaces;
-                    let ok = allowed.iter().any(|lex| {
-                        p.members.iter().any(|m| {
-                            self.validate_within(*m, lex, depth + 1, schema_ns)
-                                .map(|x| x == v)
-                                .unwrap_or(false)
-                        })
-                    });
-                    if !ok {
+                if p.facets.enumeration.is_some() {
+                    let Some(permitted) = &p.permitted else {
+                        return Err(ValidationError::CircularType);
+                    };
+                    if !permitted.contains(&v) {
                         return Err(ValidationError::Facet(FacetViolation {
                             facet: "enumeration",
                             message: format!("`{v}` is not one of the permitted values"),
@@ -417,6 +529,10 @@ impl<'a> ValueValidator<'a> {
             .iter()
             .copied()
             .find(|m| self.validate(*m, lexical).is_ok())
+    }
+
+    fn variety(&self, ty: TypeId) -> Option<Variety> {
+        Some(self.prepared.types.get(ty.index())?.as_ref()?.variety)
     }
 
     /// The effective whiteSpace of a simple type.
@@ -549,6 +665,29 @@ pub(crate) fn effective_variety(
         }
     }
     (Variety::Atomic, None, Vec::new())
+}
+
+/// Every type a union is made of, through any unions among its members, each
+/// once and in declaration order.
+///
+/// A worklist rather than recursion, and each type once rather than once per
+/// path to it: unions nest as deep as a schema likes, share members, and under
+/// `Conformance::Lax` may contain themselves.
+pub(crate) fn union_members(schemas: &Schemas, union: TypeId) -> Vec<TypeId> {
+    let members = |id: TypeId| {
+        let types = schemas[id].as_simple().map(|s| &s.member_types[..]);
+        types.unwrap_or_default().iter().rev().copied()
+    };
+    let mut out = Vec::new();
+    let mut seen = FxHashSet::default();
+    let mut stack: Vec<TypeId> = members(union).collect();
+    while let Some(id) = stack.pop() {
+        if !id.is_placeholder() && seen.insert(id) {
+            out.push(id);
+            stack.extend(members(id));
+        }
+    }
+    out
 }
 
 /// The nearest ancestor that *is* a built-in.
