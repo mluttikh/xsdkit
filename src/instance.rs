@@ -30,7 +30,7 @@ use crate::content::ContentMatcher;
 use crate::diagnostics::{DiagCode, Diagnostic, Diagnostics, Span};
 use crate::model::*;
 use crate::names::{PsviName, QName, XSI};
-use crate::validate::{ValueValidator, nearest_builtin};
+use crate::validate::{ValueValidator, nearest_builtin, union_members};
 use crate::values::{Namespaces, Value};
 use fxhash::{FxHashMap, FxHashSet};
 use quick_xml::NsReader;
@@ -2079,15 +2079,17 @@ fn item_type(schemas: &Schemas, ty: TypeId) -> TypeId {
 /// A union cannot be answered from the type alone — which member matched
 /// decides — so it defers to the value.
 fn id_kind(schemas: &Schemas, ty: TypeId) -> Option<IdKind> {
-    if let Some(t) = schemas[ty].as_simple() {
-        if t.variety == crate::datatypes::Variety::Union {
-            // Only worth asking per value if some member could be one.
-            let any = t
-                .member_types
-                .iter()
-                .any(|m| id_kind(schemas, *m).is_some());
-            return any.then_some(IdKind::PerValue);
-        }
+    let is_union = |t: TypeId| {
+        schemas[t]
+            .as_simple()
+            .is_some_and(|s| s.variety == crate::datatypes::Variety::Union)
+    };
+    if is_union(ty) {
+        // Only worth asking per value if some member could be one.
+        return union_members(schemas, ty)
+            .into_iter()
+            .any(|m| !is_union(m) && id_kind(schemas, m).is_some())
+            .then_some(IdKind::PerValue);
     }
     match nearest_builtin(schemas, ty) {
         Some(crate::datatypes::Builtin::Id) => Some(IdKind::Defines),
@@ -2101,32 +2103,22 @@ fn id_kind(schemas: &Schemas, ty: TypeId) -> Option<IdKind> {
     }
 }
 
-/// The unparsed entities an internal DTD subset declares.
-///
-/// Only those with `NDATA` count: a parsed entity is text the reader expands,
-/// while an *unparsed* one names external content the document merely points
-/// at, and naming one is the whole meaning of `xs:ENTITY`.
 /// Whether `member` is one of `union`'s member types, or derives from one.
 ///
 /// Union membership is not derivation — the base chain does not record it —
 /// but a value of a member type *is* a value of the union, which is what
 /// makes two declarations consistent.
 fn in_union(schemas: &Schemas, union: TypeId, member: TypeId) -> bool {
-    fn walk(schemas: &Schemas, union: TypeId, member: TypeId, depth: u32) -> bool {
-        if depth == 0 {
-            return false;
-        }
-        let Some(t) = schemas[union].as_simple() else {
-            return false;
-        };
-        t.member_types.iter().any(|m| {
-            *m == member || schemas.derives_from(member, *m) || walk(schemas, *m, member, depth - 1)
-        })
-    }
-    // A union of unions is legal; one deep enough to exhaust this is not.
-    walk(schemas, union, member, 16)
+    union_members(schemas, union)
+        .into_iter()
+        .any(|m| m == member || schemas.derives_from(member, m))
 }
 
+/// The unparsed entities an internal DTD subset declares.
+///
+/// Only those with `NDATA` count: a parsed entity is text the reader expands,
+/// while an *unparsed* one names external content the document merely points
+/// at, and naming one is the whole meaning of `xs:ENTITY`.
 fn unparsed_entities(doctype: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = doctype;
