@@ -311,8 +311,8 @@ documents:
 
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
-| valid documents accepted | **99.9%** (11,309 / 11,324) | **99.6%** (11,864 / 11,906) |
-| invalid documents rejected | **99.8%** (9,064 / 9,082) | **98.4%** (9,525 / 9,680) |
+| valid documents accepted | **99.9%** (11,311 / 11,324) | **99.7%** (11,866 / 11,906) |
+| invalid documents rejected | **99.8%** (9,066 / 9,082) | **98.4%** (9,527 / 9,680) |
 
 ```bash
 scripts/fetch-w3c-suite.sh /tmp/xsdtests     # the commit the baselines describe
