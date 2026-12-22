@@ -112,7 +112,7 @@ structures	cos-valid-simple-default	Schema Component Constraint	Simple Default V
 structures	ct-props-correct	Schema Component Constraint	Complex Type Definition Properties Correct	partial	src/compile.rs	clause 3, no circular definitions, via check_cycles; the simple-base-implies-extension clause is not checked	-
 structures	derivation-ok-restriction	Schema Component Constraint	Derivation Valid (Restriction, Complex)	partial	src/restriction.rs	Occurrence Range OK, Elt:Elt, Elt:Any, Any:Any, RecurseAsIfGroup, Recurse and RecurseLax; MapAndSum and NSRecurseCheckCardinality are unjudged and accepted	-
 structures	e-props-correct	Schema Component Constraint	Element Declaration Properties Correct	partial	src/declarations.rs	the value-constraint clauses; the substitution-group type clause is not checked	-
-structures	mg-props-correct	Schema Component Constraint	Model Group Correct	yes	src/compile.rs	clause 2, no circular groups, via check_cycles	-
+structures	mg-props-correct	Schema Component Constraint	Model Group Correct	yes	src/compile.rs	clause 2, no circular groups, via bound_model_groups	-
 structures	mgd-props-correct	Schema Component Constraint	Model Group Definition Properties Correct	by-construction	src/load.rs	property-tableau conformance only, and check_representation rejects a definition that is not exactly one model group	-
 structures	n-props-correct	Schema Component Constraint	Notation Declaration Correct	by-construction	src/model.rs	property-tableau conformance only	-
 structures	no-xmlns	Schema Component Constraint	xmlns Not Allowed	no	-	an attribute declaration named xmlns is accepted	-

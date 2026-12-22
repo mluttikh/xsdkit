@@ -467,6 +467,13 @@ impl<'a> Builder<'a> {
         let before = self.positions.len();
         let mut acc = self.term(pid);
         let per_copy = self.positions.len() - before;
+        if per_copy == 0 {
+            // Nothing to place, whether the term is empty or the model is
+            // full, so further copies would add nothing but the time to build
+            // them: sixty-four a level, multiplied over nested groups.
+            acc.nullable |= min == 0;
+            return acc;
+        }
         // The last copy built, which is the one that repeats when widened.
         let mut tail = (acc.first.clone(), acc.last.clone());
 
@@ -483,7 +490,7 @@ impl<'a> Builder<'a> {
             widened = true;
             self.approximated = true;
         }
-        if per_copy > 0 && copies > 1 {
+        if copies > 1 {
             let room = MAX_POSITIONS.saturating_sub(self.positions.len()) / per_copy + 1;
             if copies as usize > room {
                 copies = (room as u32).max(1);

@@ -539,6 +539,10 @@ impl<'r> Loader<'r> {
         self.nodes_limit = limit;
     }
 
+    pub(crate) fn max_depth(&self) -> usize {
+        self.max_depth as usize
+    }
+
     pub(crate) fn set_max_depth(&mut self, limit: u32) {
         self.max_depth = limit;
     }

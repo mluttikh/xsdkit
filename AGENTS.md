@@ -53,8 +53,9 @@ Four phases, in strict order:
    References are **not** resolved here: a `ref`/`base`/`type` becomes a
    placeholder id plus an entry in `Loader::fixups`. This linker split is the
    only thing that copes with circular import graphs.
-2. **Compile** (`compile.rs`) — five ordered steps, each finishing before the
-   next begins: `resolve_references` → `merge_attribute_groups` →
+2. **Compile** (`compile.rs`) — ordered steps, each finishing before the
+   next begins: `resolve_references` → `bound_model_groups` →
+   `merge_attribute_groups` →
    `resolve_simple_content` → `check_cycles` → `build_substitution_closure`.
    Order is load-bearing; attribute groups cannot flatten before their
    references resolve.
@@ -202,6 +203,13 @@ cannot express this.
   before matching. Spelled out, `\w{1,255}` needed 16 MiB and was refused.
   Never print an `Hir` to get a pattern back: `regex-syntax` writes `(?:a+)?`
   as `a+?`, which is a lazy `a+`.
+- **Never recurse along references between components.** `max_depth` bounds
+  XML nesting, but a chain of references is as long as its author likes, and a
+  stack overflow aborts the process. Use `references_first` in `compile.rs`,
+  or `validate::union_members`. Following a `GroupRef` recursively is safe
+  only after `bound_model_groups` has cut the circular and oversized ones. And
+  visit each component once: one naming another twice doubles the work per
+  level. `tests/limits.rs`, module `references`, holds a case for each.
 - **The innermost enumeration wins**; a restriction may only narrow.
 - **Chameleon includes** key the document cache on `(uri, coerced_ns)`, never
   on `uri` alone. The same file yields different components per includer.
