@@ -2873,6 +2873,34 @@ fn a_prefix_nothing_declares_is_reported() {
     valid(&open, r#"<e xmlns="urn:example" xml:lang="en"/>"#);
 }
 
+/// `processContents` defaults to `strict`. Read as `lax`, a bare `xs:any`
+/// accepted content nothing declares.
+#[test]
+fn a_wildcard_is_strict_unless_it_says_otherwise() {
+    let s = schema(
+        r#"<xs:element name="known" type="xs:int"/>
+           <xs:attribute name="known" type="xs:int"/>
+           <xs:element name="e"><xs:complexType>
+             <xs:sequence><xs:any minOccurs="0"/></xs:sequence>
+             <xs:anyAttribute/>
+           </xs:complexType></xs:element>"#,
+    );
+    valid(
+        &s,
+        r#"<e xmlns="urn:example" xmlns:t="urn:example" t:known="1"><known>1</known></e>"#,
+    );
+    invalid(
+        &s,
+        r#"<e xmlns="urn:example"><unknown/></e>"#,
+        DiagCode::ElementNotDeclared,
+    );
+    invalid(
+        &s,
+        r#"<e xmlns="urn:example" unknown="1"/>"#,
+        DiagCode::AttributeNotAllowed,
+    );
+}
+
 /// `form` on a declaration overrides the document's default in both
 /// directions. Only `qualified` was read, so `unqualified` under a qualified
 /// default changed nothing: the right document was rejected and the wrong one

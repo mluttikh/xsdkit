@@ -2223,8 +2223,10 @@ impl<'r> Loader<'r> {
         };
         let process_contents = match node.attribute("processContents") {
             Some("skip") => ProcessContents::Skip,
-            Some("strict") => ProcessContents::Strict,
-            _ => ProcessContents::Lax,
+            Some("lax") => ProcessContents::Lax,
+            // `strict` is the default, not `lax`: a bare `xs:any` admits only
+            // what something declares.
+            _ => ProcessContents::Strict,
         };
         // `notQName` mixes plain names with two keywords standing for sets
         // the document cannot spell out.
