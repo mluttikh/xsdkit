@@ -4,8 +4,8 @@
 #
 # runs                      41992
 # not scored                66
-# as XSD 1.0   valid accepted 11309/11324   invalid rejected 9064/9082
-# as XSD 1.1   valid accepted 11864/11906   invalid rejected 9525/9680
+# as XSD 1.0   valid accepted 11311/11324   invalid rejected 9066/9082
+# as XSD 1.1   valid accepted 11866/11906   invalid rejected 9527/9680
 #
 # Re-bless with XSDKIT_BLESS=1; see tests/w3c_suite.rs.
 
@@ -192,10 +192,10 @@ AttrDecl/ad_name00101m2/AD_name00101m2_n.xml@1.0	invalid	reject	XSD2005
 AttrDecl/ad_name00101m2/AD_name00101m2_n.xml@1.1	invalid	reject	XSD2005
 AttrDecl/ad_name00101m2/AD_name00101m2_p.xml@1.0	valid	accept	-
 AttrDecl/ad_name00101m2/AD_name00101m2_p.xml@1.1	valid	accept	-
-AttrDecl/ad_name00101m3/AD_name00101m3_n.xml@1.0	invalid	accept	-
-AttrDecl/ad_name00101m3/AD_name00101m3_n.xml@1.1	invalid	accept	-
-AttrDecl/ad_name00101m3/AD_name00101m3_p.xml@1.0	valid	reject	XSD2005
-AttrDecl/ad_name00101m3/AD_name00101m3_p.xml@1.1	valid	reject	XSD2005
+AttrDecl/ad_name00101m3/AD_name00101m3_n.xml@1.0	invalid	reject	XSD2005
+AttrDecl/ad_name00101m3/AD_name00101m3_n.xml@1.1	invalid	reject	XSD2005
+AttrDecl/ad_name00101m3/AD_name00101m3_p.xml@1.0	valid	accept	-
+AttrDecl/ad_name00101m3/AD_name00101m3_p.xml@1.1	valid	accept	-
 AttrDecl/ad_name00101m4/AD_name00101m4_n.xml@1.0	invalid	reject	XSD2005
 AttrDecl/ad_name00101m4/AD_name00101m4_n.xml@1.1	invalid	reject	XSD2005
 AttrDecl/ad_name00101m4/AD_name00101m4_p.xml@1.0	valid	accept	-
@@ -963,10 +963,10 @@ ElemDecl/targetns00302m1/targetNS00302m1_n.xml@1.0	invalid	reject	XSD2002+XSD200
 ElemDecl/targetns00302m1/targetNS00302m1_n.xml@1.1	invalid	reject	XSD2002+XSD2003
 ElemDecl/targetns00302m1/targetNS00302m1_p.xml@1.0	valid	accept	-
 ElemDecl/targetns00302m1/targetNS00302m1_p.xml@1.1	valid	accept	-
-ElemDecl/targetns00302m2/targetNS00302m2_n.xml@1.0	invalid	accept	-
-ElemDecl/targetns00302m2/targetNS00302m2_n.xml@1.1	invalid	accept	-
-ElemDecl/targetns00302m2/targetNS00302m2_p.xml@1.0	valid	reject	XSD2002+XSD2003
-ElemDecl/targetns00302m2/targetNS00302m2_p.xml@1.1	valid	reject	XSD2002+XSD2003
+ElemDecl/targetns00302m2/targetNS00302m2_n.xml@1.0	invalid	reject	XSD2002+XSD2003
+ElemDecl/targetns00302m2/targetNS00302m2_n.xml@1.1	invalid	reject	XSD2002+XSD2003
+ElemDecl/targetns00302m2/targetNS00302m2_p.xml@1.0	valid	accept	-
+ElemDecl/targetns00302m2/targetNS00302m2_p.xml@1.1	valid	accept	-
 ElemDecl/targetns00302m3/targetNS00302m3_n.xml@1.0	invalid	reject	XSD2002+XSD2003
 ElemDecl/targetns00302m3/targetNS00302m3_n.xml@1.1	invalid	reject	XSD2002+XSD2003
 ElemDecl/targetns00302m3/targetNS00302m3_p.xml@1.0	valid	accept	-

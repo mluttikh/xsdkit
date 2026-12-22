@@ -2872,3 +2872,43 @@ fn a_prefix_nothing_declares_is_reported() {
     );
     valid(&open, r#"<e xmlns="urn:example" xml:lang="en"/>"#);
 }
+
+/// `form` on a declaration overrides the document's default in both
+/// directions. Only `qualified` was read, so `unqualified` under a qualified
+/// default changed nothing: the right document was rejected and the wrong one
+/// accepted.
+#[test]
+fn form_overrides_the_documents_default_in_both_directions() {
+    let build = |default: &str, form: &str| {
+        let xsd = format!(
+            r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                          targetNamespace="{NS}" elementFormDefault="{default}"
+                          attributeFormDefault="{default}">
+                 <xs:element name="e"><xs:complexType>
+                   <xs:sequence><xs:element name="c" type="xs:int" {form}/></xs:sequence>
+                   <xs:attribute name="a" type="xs:int" use="required" {form}/>
+                 </xs:complexType></xs:element></xs:schema>"#
+        );
+        SchemaSetBuilder::new()
+            .text(xsd, "mem://form.xsd")
+            .compile()
+            .into_result()
+            .unwrap_or_else(|d| panic!("{d}"))
+    };
+    let qualified = r#"<t:e xmlns:t="urn:example" t:a="1"><t:c>1</t:c></t:e>"#;
+    let unqualified = r#"<t:e xmlns:t="urn:example" a="1"><c>1</c></t:e>"#;
+
+    for (default, form, right, wrong) in [
+        ("qualified", r#"form="unqualified""#, unqualified, qualified),
+        ("unqualified", r#"form="qualified""#, qualified, unqualified),
+        ("qualified", "", qualified, unqualified),
+        ("unqualified", "", unqualified, qualified),
+    ] {
+        let s = build(default, form);
+        valid(&s, right);
+        assert!(
+            check(&s, wrong).has_errors(),
+            "default {default} with `{form}` accepted {wrong}"
+        );
+    }
+}
