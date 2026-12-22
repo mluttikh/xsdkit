@@ -42,8 +42,10 @@ Every unbounded thing has a bound.
 | `max_depth` | 256 | A schema document nested deeply enough to overflow the stack |
 | Instance nesting | 10,000, fixed | A document being validated nested past what the reader counts |
 | Include nesting depth | 64, fixed | An include chain that never ends |
+| Model group nesting | `max_depth` | Groups that reference groups, nested deeply enough to overflow the stack |
+| Model group size | 100,000 particles, fixed | A group that names another twice, thirty times over |
 | Pattern nesting | 250, fixed | A pattern nested deeply enough to overflow the stack |
-| Cycle guards | — | Circular includes, derivations, substitutions, structural cycles |
+| Cycle guards | — | Circular includes, derivations, groups, substitutions, structural cycles |
 
 ```python,ignore
 schemas = xsdkit.SchemaSet.from_file("untrusted.xsd", nodes_limit=100_000, max_depth=64)
@@ -59,13 +61,20 @@ entity reference, and a document deeper than `max_depth` is refused with
 anonymous types, reached about 875 levels; an unoptimised build spends several
 times as much stack per level.
 
+References between components are not XML nesting, so nothing above bounds them:
+a chain of types, attribute groups or model groups is as long as its author
+likes. Types and attribute groups are resolved in order rather than by
+recursion. Model group references are cut, and reported, once they pass the
+limits in the table — `XSD1104` for the depth and size, `XSD1203` for a group
+that contains itself.
+
 Instance documents are validated with a stack of the validator's own and never
 recurse, but the XML reader counts nesting in 16 bits and resolves namespaces
 against the wrong scopes past 65,535 levels. A document nested deeper than
 10,000 is refused rather than misread.
 
-Cycles in a schema are legal and common — a type may contain an element of its
-own type — so they are detected rather than forbidden. Every graph walk in the
+Most cycles in a schema are legal and common — a type may contain an element of
+its own type — so they are detected rather than forbidden. Every graph walk in the
 library carries a guard.
 
 ## Patterns are transpiled, not passed through
