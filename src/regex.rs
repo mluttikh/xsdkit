@@ -13,6 +13,9 @@
 //! | `\d`, `\w`, `\s` | XSD's own sets, not the crate's | spelled out |
 //! | `&&`, `--`, `~~` in a class | ordinary characters | escaped |
 //!
+//! The translation is what [`translate`] returns. What is matched with is that
+//! pattern rewritten over a smaller alphabet; see `alphabet`.
+//!
 //! There are no backreferences and no lookaround in XSD, so nothing is lost
 //! by targeting `regex` — and its linear-time guarantee removes catastrophic
 //! backtracking as a denial-of-service vector, which a hand-written engine
@@ -22,7 +25,16 @@ use crate::load::Version;
 use regex::Regex;
 use std::fmt;
 
+/// How deeply a pattern's groups and class subtractions may nest.
+///
+/// Translating one recurses, and a stack overflow is not an error anyone can
+/// catch, so the depth is bounded before the engine sees the pattern. The
+/// engine's own limit is the same number, and refuses a little sooner.
+const MAX_NESTING: u32 = 250;
+
+mod alphabet;
 mod blocks;
+use alphabet::Alphabet;
 pub(crate) use blocks::UNICODE_VERSION;
 
 /// Why an XSD pattern could not be compiled.
@@ -45,7 +57,13 @@ impl std::error::Error for PatternError {}
 /// Alternatives within a step are ORed, which is done by compiling them into
 /// a single alternation rather than testing each in turn.
 #[derive(Clone, Debug)]
-pub struct PatternStep(Regex);
+pub struct PatternStep {
+    regex: Regex,
+    /// What the regex reads the value in, when that is not plain text.
+    alphabet: Option<Alphabet>,
+    /// The pattern as translated, for showing.
+    translated: String,
+}
 
 /// Why one restriction step's patterns could not be compiled, told apart by
 /// whose limitation it is.
@@ -89,14 +107,28 @@ impl PatternStep {
         let mut branches = Vec::with_capacity(alternatives.len());
         let mut unknown_blocks = Vec::new();
         for a in alternatives {
-            let (translated, unknown) = translate_noting(a, version).map_err(StepError::Invalid)?;
+            let (translated, unknown) = translate_noting(a, version)?;
             branches.push(format!("(?:{translated})"));
             unknown_blocks.extend(unknown);
         }
         // Implicitly anchored: an XSD pattern matches the *whole* value.
         let joined = format!("^(?:{})$", branches.join("|"));
-        Regex::new(&joined)
-            .map(|r| (PatternStep(r), unknown_blocks))
+        // Rewriting nests a little deeper than the original did, so a pattern
+        // near the engine's limit may only compile as it stands.
+        let compressed = alphabet::compress(&joined).and_then(|(pattern, alphabet)| {
+            let regex = Regex::new(&pattern).ok()?;
+            Some((regex, Some(alphabet)))
+        });
+        compressed
+            .map_or_else(|| Regex::new(&joined).map(|r| (r, None)), Ok)
+            .map(|(regex, alphabet)| {
+                let step = PatternStep {
+                    regex,
+                    alphabet,
+                    translated: joined,
+                };
+                (step, unknown_blocks)
+            })
             .map_err(|e| {
                 // The engine's own report quotes the translated expression,
                 // which is not what the schema wrote; its last line is the
@@ -118,11 +150,14 @@ impl PatternStep {
     }
 
     pub fn is_match(&self, value: &str) -> bool {
-        self.0.is_match(value)
+        match &self.alphabet {
+            Some(a) => self.regex.is_match(&a.encode(value)),
+            None => self.regex.is_match(value),
+        }
     }
 
     pub fn as_str(&self) -> &str {
-        self.0.as_str()
+        &self.translated
     }
 }
 
@@ -166,15 +201,14 @@ impl FromIterator<PatternStep> for Patterns {
 
 /// Translates one XSD 1.1 pattern into `regex` syntax.
 pub fn translate(pattern: &str) -> Result<String, PatternError> {
-    translate_noting(pattern, Version::Xsd11).map(|(translated, _)| translated)
+    translate_noting(pattern, Version::Xsd11)
+        .map(|(translated, _)| translated)
+        .map_err(StepError::into_error)
 }
 
 /// [`translate`] for a given XSD version, with the block names used that
 /// this build does not know.
-fn translate_noting(
-    pattern: &str,
-    version: Version,
-) -> Result<(String, Vec<String>), PatternError> {
+fn translate_noting(pattern: &str, version: Version) -> Result<(String, Vec<String>), StepError> {
     let mut t = Translator {
         version,
         chars: pattern.chars().collect(),
@@ -182,10 +216,18 @@ fn translate_noting(
         out: String::with_capacity(pattern.len() + 8),
         source: pattern,
         unknown_blocks: Vec::new(),
+        nesting: 0,
+        too_deep: false,
     };
-    t.regex()?;
+    if let Err(e) = t.regex() {
+        return Err(if t.too_deep {
+            StepError::Unsupported(e)
+        } else {
+            StepError::Invalid(e)
+        });
+    }
     if t.pos != t.chars.len() {
-        return Err(t.error("unbalanced `)`"));
+        return Err(StepError::Invalid(t.error("unbalanced `)`")));
     }
     Ok((t.out, t.unknown_blocks))
 }
@@ -200,6 +242,11 @@ struct Translator<'a> {
     source: &'a str,
     /// `\p{IsX}` names that are not blocks this build knows, in order.
     unknown_blocks: Vec<String>,
+    /// How many groups and subtractions are open here.
+    nesting: u32,
+    /// Whether translation stopped at [`MAX_NESTING`], which is this crate's
+    /// limit and not a mistake in the pattern.
+    too_deep: bool,
 }
 
 impl Translator<'_> {
@@ -218,6 +265,18 @@ impl Translator<'_> {
         let c = self.peek()?;
         self.pos += 1;
         Some(c)
+    }
+
+    /// Counts one more open group or subtraction; its closer takes it off.
+    fn enter(&mut self) -> Result<(), PatternError> {
+        self.nesting += 1;
+        if self.nesting > MAX_NESTING {
+            self.too_deep = true;
+            return Err(self.error(&format!(
+                "groups and class subtractions nest deeper than {MAX_NESTING} levels"
+            )));
+        }
+        Ok(())
     }
 
     /// `regExp ::= branch ( '|' branch )*`
@@ -304,7 +363,9 @@ impl Translator<'_> {
                 // Non-capturing: XSD has no backreferences, so groups exist
                 // only for precedence.
                 self.out.push_str("(?:");
+                self.enter()?;
                 self.regex()?;
+                self.nesting -= 1;
                 if self.next() != Some(')') {
                     return Err(self.error("unterminated `(`"));
                 }
@@ -380,7 +441,9 @@ impl Translator<'_> {
                 // `-[` after at least one part is the subtraction operator.
                 Some('-') if !parts.is_empty() && self.chars.get(self.pos + 1) == Some(&'[') => {
                     self.pos += 2;
+                    self.enter()?;
                     subtraction = Some(self.char_class()?);
+                    self.nesting -= 1;
                     if self.peek() != Some(']') {
                         return Err(self.error("a subtraction must close its outer `[`"));
                     }
@@ -930,8 +993,6 @@ mod tests {
         }
     }
 
-    /// A valid pattern the engine refuses is told apart from an invalid one:
-    /// the first is this crate's limit, the second the schema's mistake.
     /// Whether the pattern is not an XSD regular expression at all, as
     /// opposed to one the engine refused.
     fn invalid(pattern: &str) -> bool {
@@ -1161,6 +1222,8 @@ mod tests {
         }
     }
 
+    /// A valid pattern the engine refuses is told apart from an invalid one:
+    /// the first is this crate's limit, the second the schema's mistake.
     #[test]
     fn the_engine_refusing_a_pattern_is_not_the_pattern_being_invalid() {
         let e = PatternStep::compile_noting(&["(a{1000}){1000}".into()], Version::Xsd11);
@@ -1177,5 +1240,115 @@ mod tests {
             PatternStep::compile_noting(&["[^]".into()], Version::Xsd11),
             Err(StepError::Invalid(_))
         ));
+    }
+
+    /// Rewriting a pattern in a smaller alphabet must not change what it
+    /// matches, whatever its classes overlap with.
+    #[test]
+    fn a_compressed_pattern_matches_what_the_plain_one_does() {
+        const PATTERNS: [&str; 19] = [
+            r"\w{1,3}",
+            r"\W+",
+            r"[\w\s]*",
+            r"\i\c*",
+            r"[\w-[a-f]]+",
+            r"[^\w-[é]]+",
+            r"\p{L}\d?",
+            r"(é|e)*x",
+            r".{2}",
+            r"[à-ÿ]a[^à-ÿ]",
+            r"(\d|\p{Lu})+",
+            r"[a-[a]]|é",
+            r"\p{IsGreek}+|[αa]b",
+            r"𐀀|\p{Nd}{2,}",
+            r"(a|é){2,4}-?",
+            r"\S\s\S",
+            r"(\w+)?\s",
+            r"((\d{2})*)?é",
+            r"(\w?|(x|é)+){0,2}",
+        ];
+        const CHARS: [char; 24] = [
+            'a',
+            'b',
+            'f',
+            'x',
+            'Z',
+            '0',
+            '9',
+            '_',
+            '-',
+            ' ',
+            '\n',
+            '\r',
+            '\u{85}',
+            'é',
+            'ÿ',
+            'à',
+            'α',
+            '٣',
+            'ǅ',
+            '\u{a0}',
+            '\u{d7ff}',
+            '\u{e000}',
+            '𐀀',
+            '\u{10ffff}',
+        ];
+        for p in PATTERNS {
+            let step = PatternStep::compile(&[p.to_string()]).unwrap();
+            assert!(step.alphabet.is_some(), "`{p}` was not compressed");
+            let plain = Regex::new(step.as_str()).unwrap();
+            // Every string of up to two of them.
+            let mut values = vec![String::new()];
+            for from in [0, 1] {
+                for i in from..values.len() {
+                    for c in CHARS {
+                        values.push(format!("{}{c}", values[i]));
+                    }
+                }
+                values.dedup();
+            }
+            for v in &values {
+                assert_eq!(step.is_match(v), plain.is_match(v), "`{p}` on {v:?}");
+            }
+        }
+    }
+
+    /// What a bounded name costs is its bound, not its bound times the size
+    /// of Unicode. `\w{1,255}` needed 16 MiB and was refused.
+    #[test]
+    fn a_long_bound_on_a_unicode_class_compiles() {
+        for p in [
+            r"\w{1,255}",
+            r"[\w\-. ]{1,512}",
+            r"\p{L}{1,1000}",
+            r"\d{1,4000}",
+            r".{0,10000}",
+        ] {
+            let step = PatternStep::compile(&[p.to_string()]);
+            assert!(step.is_ok(), "`{p}`: {step:?}");
+        }
+        assert!(matches(r"\w{1,255}", &"é".repeat(255)));
+        assert!(!matches(r"\w{1,255}", &"é".repeat(256)));
+    }
+
+    /// Nesting is bounded before anything recurses over it, and says so as
+    /// this crate's limit. The innermost level is what used to overflow.
+    #[test]
+    fn a_pattern_nested_past_the_limit_is_refused_rather_than_overflowing() {
+        let groups = |n: usize| format!("{}a{}", "(".repeat(n), ")".repeat(n));
+        let classes = |n: usize| format!("{}a{}", "[a-".repeat(n), "]".repeat(n));
+        assert!(matches(&groups(200), "a"));
+        for p in [
+            groups(100_000),
+            classes(100_000),
+            "(".repeat(100_000),
+            "[a-".repeat(100_000),
+        ] {
+            let e = PatternStep::compile_noting(&[p], Version::Xsd11);
+            let Err(StepError::Unsupported(e)) = e else {
+                panic!("expected a limit, got {e:?}");
+            };
+            assert!(e.reason.contains("nest deeper"), "{}", e.reason);
+        }
     }
 }
