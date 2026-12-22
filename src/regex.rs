@@ -9,13 +9,16 @@
 //! | `\p{IsBasicLatin}` | Unicode *block* | an explicit range |
 //! | `[a-z-[aeiou]]` | class **subtraction** | difference computed here |
 //! | `^`, `$` | ordinary characters, not anchors | escaped |
-//! | `\d`, `\w`, `\s` | Unicode-aware, different membership | mapped |
+//! | `.` | every character but `\n` and `\r` | `[^\n\r]` |
+//! | `\d`, `\w`, `\s` | XSD's own sets, not the crate's | spelled out |
+//! | `&&`, `--`, `~~` in a class | ordinary characters | escaped |
 //!
 //! There are no backreferences and no lookaround in XSD, so nothing is lost
 //! by targeting `regex` — and its linear-time guarantee removes catastrophic
 //! backtracking as a denial-of-service vector, which a hand-written engine
 //! would have to solve separately.
 
+use crate::load::Version;
 use regex::Regex;
 use std::fmt;
 
@@ -65,25 +68,28 @@ impl StepError {
 }
 
 impl PatternStep {
-    /// Compiles the alternatives declared at one restriction step.
+    /// Compiles the alternatives declared at one restriction step, read as
+    /// XSD 1.1 patterns.
     pub fn compile(alternatives: &[String]) -> Result<Self, PatternError> {
-        Self::compile_noting(alternatives)
+        Self::compile_noting(alternatives, Version::Xsd11)
             .map(|(step, _)| step)
             .map_err(StepError::into_error)
     }
 
-    /// [`Self::compile`], saying why a step failed and which block names it
-    /// used that this build does not recognise.
+    /// [`Self::compile`] for a given XSD version, saying why a step failed
+    /// and which block names it used that this build does not recognise.
     ///
-    /// An unrecognised block is not a failure: XSD 1.1 §G.4.2.4 says the
-    /// escape matches every character, and that a processor should warn.
+    /// In XSD 1.1 an unrecognised block is not a failure: §G.4.2.4 says the
+    /// escape matches every character, and that a processor should warn. XSD
+    /// 1.0 lists its blocks, so there a name outside the list is an error.
     pub(crate) fn compile_noting(
         alternatives: &[String],
+        version: Version,
     ) -> Result<(Self, Vec<String>), StepError> {
         let mut branches = Vec::with_capacity(alternatives.len());
         let mut unknown_blocks = Vec::new();
         for a in alternatives {
-            let (translated, unknown) = translate_noting(a).map_err(StepError::Invalid)?;
+            let (translated, unknown) = translate_noting(a, version).map_err(StepError::Invalid)?;
             branches.push(format!("(?:{translated})"));
             unknown_blocks.extend(unknown);
         }
@@ -158,14 +164,19 @@ impl FromIterator<PatternStep> for Patterns {
     }
 }
 
-/// Translates one XSD pattern into `regex` syntax.
+/// Translates one XSD 1.1 pattern into `regex` syntax.
 pub fn translate(pattern: &str) -> Result<String, PatternError> {
-    translate_noting(pattern).map(|(translated, _)| translated)
+    translate_noting(pattern, Version::Xsd11).map(|(translated, _)| translated)
 }
 
-/// [`translate`], with the block names used that this build does not know.
-fn translate_noting(pattern: &str) -> Result<(String, Vec<String>), PatternError> {
+/// [`translate`] for a given XSD version, with the block names used that
+/// this build does not know.
+fn translate_noting(
+    pattern: &str,
+    version: Version,
+) -> Result<(String, Vec<String>), PatternError> {
     let mut t = Translator {
+        version,
         chars: pattern.chars().collect(),
         pos: 0,
         out: String::with_capacity(pattern.len() + 8),
@@ -180,6 +191,9 @@ fn translate_noting(pattern: &str) -> Result<(String, Vec<String>), PatternError
 }
 
 struct Translator<'a> {
+    /// The two versions differ on a few points of syntax: where an unescaped
+    /// `-` may stand in a class, and whether an unknown block is an error.
+    version: Version,
     chars: Vec<char>,
     pos: usize,
     out: String,
@@ -262,8 +276,18 @@ impl Translator<'_> {
         }
         let body: String = self.chars[start..self.pos].iter().collect();
         self.pos += 1; // '}'
-        if body.is_empty() || body.matches(',').count() > 1 {
+        if body.is_empty() || body.matches(',').count() > 1 || body.starts_with(',') {
             return Err(self.error("malformed quantifier"));
+        }
+        // `{3,1}` is not a quantifier at all. Left to the `regex` crate, it
+        // came back as a pattern the crate could not enforce rather than one
+        // the schema got wrong.
+        // Compared as digit strings, since either may be past any integer.
+        if let Some((min, max)) = body.split_once(',').filter(|(_, max)| !max.is_empty()) {
+            let (min, max) = (min.trim_start_matches('0'), max.trim_start_matches('0'));
+            if (min.len(), min) > (max.len(), max) {
+                return Err(self.error("a quantifier's minimum exceeds its maximum"));
+            }
         }
         self.out.push('{');
         self.out.push_str(&body);
@@ -290,11 +314,13 @@ impl Translator<'_> {
                 let class = self.char_class()?;
                 self.out.push_str(&class);
             }
-            '.' => self.out.push('.'),
-            '\\' => {
-                let esc = self.escape()?;
-                self.out.push_str(&esc);
-            }
+            // Every character but the two line ends, where the `regex` crate's
+            // `.` leaves out only `\n`.
+            '.' => self.out.push_str("[^\\n\\r]"),
+            '\\' => match self.escape()? {
+                Atom::Char(c, _) => self.out.push_str(&literal(c)),
+                Atom::Set(set) => self.out.push_str(&set),
+            },
             // `^` and `$` are ordinary characters in XSD, which anchors the
             // whole pattern instead. Escaping them keeps that true.
             '^' | '$' => {
@@ -302,6 +328,17 @@ impl Translator<'_> {
                 self.out.push(c);
             }
             ')' => return Err(self.error("unbalanced `)`")),
+            // Not `NormalChar`s. Read as literals, as they used to be, the
+            // PCRE a schema author reaches for without noticing changed
+            // meaning instead of being refused: `.*?` required a literal `?`,
+            // and `(?:a)` the text `?:a`.
+            '?' | '*' | '+' | '{' => {
+                return Err(self.error(&format!(
+                    "`{c}` has nothing to repeat; XSD has no lazy or possessive quantifiers, \
+                     no `(?…)` groups, and a quantifier may not follow another"
+                )));
+            }
+            '}' | ']' => return Err(self.error(&format!("`{c}` must be escaped as `\\{c}`"))),
             other => {
                 if regex_syntax::is_meta_character(other) {
                     self.out.push('\\');
@@ -312,123 +349,175 @@ impl Translator<'_> {
         Ok(())
     }
 
-    /// A character class, resolving XSD's class subtraction.
+    /// A character class, whose `[` is already consumed, read to its `]`.
+    ///
+    /// `charGroup ::= (posCharGroup | negCharGroup) ('-' charClassExpr)?`
+    ///
+    /// Every part is emitted in a form that means the same to the `regex`
+    /// crate wherever it lands, so the parts are only ever concatenated: a
+    /// literal is escaped when the crate gives it a meaning (`&&`, `--` and
+    /// `~~` are set operations there), and an escape that names a set is a
+    /// bracketed class of its own, which a class may nest.
     fn char_class(&mut self) -> Result<String, PatternError> {
-        let mut negated = false;
-        if self.peek() == Some('^') {
+        let negated = self.peek() == Some('^');
+        if negated {
             self.pos += 1;
-            negated = true;
         }
-        let mut body = String::new();
-        let mut subtraction: Option<String> = None;
-
+        let mut parts = String::new();
+        let mut subtraction = None;
         loop {
             match self.peek() {
                 None => return Err(self.error("unterminated `[`")),
+                // `[]` and `[^]` are not regular expressions: a group has at
+                // least one part.
+                Some(']') if parts.is_empty() => {
+                    return Err(self.error("an empty character class matches nothing"));
+                }
                 Some(']') => {
                     self.pos += 1;
                     break;
                 }
-                // `-[` opens a subtraction, but a `-` before `]` is a literal.
-                Some('-') if self.chars.get(self.pos + 1) == Some(&'[') => {
+                // `-[` after at least one part is the subtraction operator.
+                Some('-') if !parts.is_empty() && self.chars.get(self.pos + 1) == Some(&'[') => {
                     self.pos += 2;
-                    let inner = self.char_class_after_open()?;
-                    subtraction = Some(inner);
+                    subtraction = Some(self.char_class()?);
                     if self.peek() != Some(']') {
                         return Err(self.error("a subtraction must close its outer `[`"));
                     }
                     self.pos += 1;
                     break;
                 }
-                Some('\\') => {
-                    self.pos += 1;
-                    body.push_str(&self.class_escape()?);
+                Some('[') => {
+                    return Err(self.error(
+                        "`[` inside a class is either escaped or opens a subtraction after `-`",
+                    ));
                 }
-                Some(c) => {
-                    self.pos += 1;
-                    if matches!(c, '[' | ']' | '^') {
-                        body.push('\\');
-                    }
-                    body.push(c);
+                Some(_) => {
+                    let first = parts.is_empty();
+                    self.char_group_part(&mut parts, first)?;
                 }
             }
         }
 
-        if body.is_empty() && subtraction.is_none() {
-            return Err(self.error("an empty character class matches nothing"));
-        }
-
-        // `regex` spells subtraction `[a&&[^b]]`, which is exactly XSD's
-        // `[a-[b]]`.
+        let group = format!("[{}{parts}]", if negated { "^" } else { "" });
+        // `G-[C]` is what is in G and not in C. Nesting both whole keeps each
+        // negation on its own set: `[^a-z-[aeiou]]` is "not a-z, and not a
+        // vowel", where writing it `[^a-z&&[^aeiou]]` negated the
+        // intersection and let the vowels back in.
         Ok(match subtraction {
-            Some(sub) => format!("[{}{}&&[^{}]]", if negated { "^" } else { "" }, body, sub),
-            None => format!("[{}{}]", if negated { "^" } else { "" }, body),
+            Some(sub) => format!("[{group}&&[^{sub}]]"),
+            None => group,
         })
     }
 
-    /// The inner class of a subtraction, whose `[` is already consumed.
-    fn char_class_after_open(&mut self) -> Result<String, PatternError> {
-        let full = self.char_class()?;
-        // Strip the brackets the recursive call added; the caller re-wraps.
-        Ok(full
-            .strip_prefix('[')
-            .and_then(|s| s.strip_suffix(']'))
-            .unwrap_or(&full)
-            .to_string())
+    /// One `charGroupPart`: a single character, a range, or a class escape.
+    ///
+    /// A hyphen after a single character follows XSD 1.1 §G.4.1: before `[`
+    /// it is the subtraction operator and is left for the caller; before `]`
+    /// or `-[` it is a character of its own; otherwise it makes a range, whose
+    /// far end must be a single character that is not an unescaped hyphen.
+    ///
+    /// XSD 1.0 is stricter about a hyphen standing for itself: it may only
+    /// open or close the group, so `[a-k-z]` is valid in 1.1 and not in 1.0.
+    fn char_group_part(&mut self, out: &mut String, first: bool) -> Result<(), PatternError> {
+        let (start, start_escaped) = match self.class_atom()? {
+            Atom::Char(c, escaped) => (c, escaped),
+            // A class escape is never an endpoint, so a hyphen after one is
+            // the next part's business.
+            Atom::Set(set) => {
+                out.push_str(&set);
+                return Ok(());
+            }
+        };
+        let bare_hyphen = start == '-' && !start_escaped;
+        if self.peek() != Some('-') {
+            if bare_hyphen && !first && self.peek() != Some(']') {
+                self.hyphen_in_the_middle()?;
+            }
+            out.push_str(&literal(start));
+            return Ok(());
+        }
+        match (self.chars.get(self.pos + 1), self.chars.get(self.pos + 2)) {
+            (Some('['), _) => {
+                out.push_str(&literal(start));
+                return Ok(());
+            }
+            (Some(']'), _) | (Some('-'), Some('[')) => {
+                if bare_hyphen && !first {
+                    self.hyphen_in_the_middle()?;
+                }
+                self.pos += 1;
+                out.push_str(&literal(start));
+                out.push_str(&literal('-'));
+                return Ok(());
+            }
+            _ => {}
+        }
+        if bare_hyphen {
+            return Err(self.error("a range may not start at an unescaped `-`"));
+        }
+        self.pos += 1; // '-'
+        let end = match self.class_atom()? {
+            Atom::Char('-', false) => {
+                return Err(self.error("a range may not end at an unescaped `-`"));
+            }
+            Atom::Char(c, _) => c,
+            Atom::Set(_) => {
+                return Err(self.error("a range ends at a character, not a class escape"));
+            }
+        };
+        if end < start {
+            return Err(self.error(&format!(
+                "the range `{}-{}` ends before it starts",
+                start.escape_debug(),
+                end.escape_debug()
+            )));
+        }
+        out.push_str(&literal(start));
+        out.push('-');
+        out.push_str(&literal(end));
+        Ok(())
     }
 
-    /// An escape outside a character class.
-    fn escape(&mut self) -> Result<String, PatternError> {
+    /// XSD 1.0 §F.1.1: "The - character is a valid character range only at
+    /// the beginning or end of a positive character group."
+    fn hyphen_in_the_middle(&self) -> Result<(), PatternError> {
+        if self.version == Version::Xsd10 {
+            return Err(
+                self.error("in XSD 1.0 an unescaped `-` may only open or close a character group")
+            );
+        }
+        Ok(())
+    }
+
+    /// One character inside a class, or an escape standing for several.
+    fn class_atom(&mut self) -> Result<Atom, PatternError> {
+        match self.next() {
+            None => Err(self.error("unterminated `[`")),
+            Some('\\') => self.escape(),
+            Some(c @ ('[' | ']')) => Err(self.error(&format!("`{c}` must be escaped here"))),
+            Some(c) => Ok(Atom::Char(c, false)),
+        }
+    }
+
+    /// What follows a `\`, inside a class or out of one: the same escapes
+    /// mean the same thing in both places.
+    fn escape(&mut self) -> Result<Atom, PatternError> {
         let Some(c) = self.next() else {
             return Err(self.error("pattern ends with `\\`"));
         };
         Ok(match c {
-            'n' => "\\n".into(),
-            'r' => "\\r".into(),
-            't' => "\\t".into(),
+            'n' => Atom::Char('\n', true),
+            'r' => Atom::Char('\r', true),
+            't' => Atom::Char('\t', true),
             '\\' | '|' | '.' | '-' | '^' | '?' | '*' | '+' | '{' | '}' | '(' | ')' | '[' | ']' => {
-                format!("\\{c}")
+                Atom::Char(c, true)
             }
-            'd' | 'D' | 'w' | 'W' | 's' | 'S' => single_char_class(c),
-            // XML name characters, which have no PCRE equivalent at all.
-            'i' => format!("[{NAME_START}]"),
-            'I' => format!("[^{NAME_START}]"),
-            'c' => format!("[{NAME_CHAR}]"),
-            'C' => format!("[^{NAME_CHAR}]"),
-            'p' | 'P' => self.unicode_property(c == 'P')?,
+            'd' | 'D' | 'w' | 'W' | 's' | 'S' | 'i' | 'I' | 'c' | 'C' => {
+                Atom::Set(multi_char_escape(c))
+            }
+            'p' | 'P' => Atom::Set(self.unicode_property(c == 'P')?),
             other => return Err(self.error(&format!("unknown escape `\\{other}`"))),
-        })
-    }
-
-    /// An escape inside a character class, where the result must be class
-    /// *contents* rather than a standalone class.
-    fn class_escape(&mut self) -> Result<String, PatternError> {
-        let Some(c) = self.next() else {
-            return Err(self.error("class ends with `\\`"));
-        };
-        Ok(match c {
-            'n' => "\\n".into(),
-            'r' => "\\r".into(),
-            't' => "\\t".into(),
-            '\\' | '|' | '.' | '-' | '^' | '?' | '*' | '+' | '{' | '}' | '(' | ')' | '[' | ']' => {
-                format!("\\{c}")
-            }
-            'd' => "0-9".into(),
-            'D' => "^0-9".into(),
-            'w' => "\\w".into(),
-            'W' => "\\W".into(),
-            's' => " \\t\\n\\r".into(),
-            'S' => "^ \\t\\n\\r".into(),
-            'i' => NAME_START.into(),
-            'I' => format!("^{NAME_START}"),
-            'c' => NAME_CHAR.into(),
-            'C' => format!("^{NAME_CHAR}"),
-            // A category is `\p{Lu}`, which the `regex` crate reads inside a
-            // class as it does outside one. A block is a bracketed class of
-            // its own, and a class may nest another: splicing its contents in
-            // instead turned `\P{IsX}` into a literal `^` beside the block.
-            'p' | 'P' => self.unicode_property(c == 'P')?,
-            other => return Err(self.error(&format!("unknown class escape `\\{other}`"))),
         })
     }
 
@@ -454,7 +543,7 @@ impl Translator<'_> {
             if block.is_empty() || !block.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
                 return Err(self.error(&format!("`Is{block}` is not a block name")));
             }
-            return Ok(self.block_class(block, negated));
+            return self.block_class(block, negated);
         }
         // The categories are a fixed grammar, not whatever the `regex` crate
         // happens to accept: `\p{Greek}` is a script there and nothing here,
@@ -472,27 +561,32 @@ impl Translator<'_> {
     ///
     /// Two sets need spelling out, since the `regex` crate has no syntax for
     /// either: every character, and none.
-    fn block_class(&mut self, name: &str, negated: bool) -> String {
+    fn block_class(&mut self, name: &str, negated: bool) -> Result<String, PatternError> {
         const EVERY: &str = "[\\u{0}-\\u{10FFFF}]";
         const NONE: &str = "[^\\u{0}-\\u{10FFFF}]";
         let Ok(at) = blocks::BLOCKS.binary_search_by(|(n, _)| (*n).cmp(name)) else {
+            // XSD 1.0 names its blocks, and a name it does not name is not a
+            // block escape.
+            if self.version == Version::Xsd10 {
+                return Err(self.error(&format!("`Is{name}` is not a Unicode block")));
+            }
             // XSD 1.1 §G.4.2.4: an unrecognised block name is not an error by
             // default. `\p{IsX}` and `\P{IsX}` both denote every character, so
             // the constraint goes unenforced, and the processor should warn.
             self.unknown_blocks.push(name.to_string());
-            return EVERY.to_string();
+            return Ok(EVERY.to_string());
         };
         let ranges: String = scalar_ranges(blocks::BLOCKS[at].1)
             .map(|(lo, hi)| format!("\\u{{{lo:X}}}-\\u{{{hi:X}}}"))
             .collect();
         // The surrogate blocks hold no character a document can contain, so
         // the block is empty and its complement is everything.
-        match (ranges.is_empty(), negated) {
+        Ok(match (ranges.is_empty(), negated) {
             (true, false) => NONE.to_string(),
             (true, true) => EVERY.to_string(),
             (false, false) => format!("[{ranges}]"),
             (false, true) => format!("[^{ranges}]"),
-        }
+        })
     }
 }
 
@@ -526,16 +620,48 @@ fn is_xsd_category(name: &str) -> bool {
     rest.is_empty() || (rest.len() == 1 && members.contains(rest))
 }
 
-fn single_char_class(c: char) -> String {
+/// A character, or an escape that stands for a set of them.
+enum Atom {
+    /// The character, and whether it was written as an escape — which is
+    /// what lets `\-` end a range where `-` may not.
+    Char(char, bool),
+    /// A set, as a bracketed class or a `\p{…}`: either reads the same on its
+    /// own and nested in another class.
+    Set(String),
+}
+
+/// The multi-character escapes, as XSD 1.1 §G.4.2.5 defines them.
+///
+/// `\d` is every decimal digit, not just ASCII ones, and `\w` is everything
+/// but punctuation, separators and "other": symbols are in and `_` is out.
+/// The `regex` crate's own `\d` and `\w` are both different sets.
+fn multi_char_escape(c: char) -> String {
     match c {
-        'd' => "[0-9]".into(),
-        'D' => "[^0-9]".into(),
-        'w' => "\\w".into(),
-        'W' => "\\W".into(),
+        'd' => "\\p{Nd}".into(),
+        'D' => "\\P{Nd}".into(),
+        'w' => "[^\\p{P}\\p{Z}\\p{C}]".into(),
+        'W' => "[\\p{P}\\p{Z}\\p{C}]".into(),
         // XSD's \s is exactly these four, not Unicode whitespace.
         's' => "[ \\t\\n\\r]".into(),
         'S' => "[^ \\t\\n\\r]".into(),
-        _ => unreachable!(),
+        // XML name characters, which have no PCRE equivalent at all.
+        'i' => format!("[{NAME_START}]"),
+        'I' => format!("[^{NAME_START}]"),
+        'c' => format!("[{NAME_CHAR}]"),
+        'C' => format!("[^{NAME_CHAR}]"),
+        _ => unreachable!("not a multi-character escape: {c}"),
+    }
+}
+
+/// One character, written so the `regex` crate reads it as itself inside a
+/// class or out of one.
+fn literal(c: char) -> String {
+    if regex_syntax::is_meta_character(c) {
+        format!("\\{c}")
+    } else if c.is_control() {
+        format!("\\u{{{:X}}}", c as u32)
+    } else {
+        c.to_string()
     }
 }
 
@@ -709,8 +835,9 @@ mod tests {
     #[test]
     fn an_unknown_block_matches_every_character_and_is_named() {
         for escape in ["\\p{IsKlingon}", "\\P{IsKlingon}", "[\\p{IsKlingon}]"] {
-            let (step, unknown) = PatternStep::compile_noting(&[format!("{escape}+")])
-                .unwrap_or_else(|e| panic!("{escape}: {:?}", e));
+            let (step, unknown) =
+                PatternStep::compile_noting(&[format!("{escape}+")], Version::Xsd11)
+                    .unwrap_or_else(|e| panic!("{escape}: {:?}", e));
             assert_eq!(unknown, vec!["Klingon".to_string()], "{escape}");
             for value in ["a", "é", "日本", "\n\r"] {
                 assert!(step.is_match(value), "{escape} on {value:?}");
@@ -731,8 +858,9 @@ mod tests {
             "\u{1D400}"
         ));
         // Hyphens and case are part of the name; nothing is normalised.
-        let (_, unknown) = PatternStep::compile_noting(&["\\p{Islatin-1supplement}".into()])
-            .expect("an unknown name still compiles");
+        let (_, unknown) =
+            PatternStep::compile_noting(&["\\p{Islatin-1supplement}".into()], Version::Xsd11)
+                .expect("an unknown name still compiles");
         assert_eq!(unknown, vec!["latin-1supplement".to_string()]);
         assert_eq!(blocks::UNICODE_VERSION, "16.0.0");
         assert!(
@@ -794,7 +922,7 @@ mod tests {
             "Is",
             "Is Greek",
         ] {
-            let e = PatternStep::compile_noting(&[format!("\\p{{{bad}}}")]);
+            let e = PatternStep::compile_noting(&[format!("\\p{{{bad}}}")], Version::Xsd11);
             assert!(
                 matches!(e, Err(StepError::Invalid(_))),
                 "\\p{{{bad}}} must be an invalid pattern, got {e:?}"
@@ -804,9 +932,238 @@ mod tests {
 
     /// A valid pattern the engine refuses is told apart from an invalid one:
     /// the first is this crate's limit, the second the schema's mistake.
+    /// Whether the pattern is not an XSD regular expression at all, as
+    /// opposed to one the engine refused.
+    fn invalid(pattern: &str) -> bool {
+        matches!(
+            PatternStep::compile_noting(&[pattern.to_string()], Version::Xsd11),
+            Err(StepError::Invalid(_))
+        )
+    }
+
+    /// `.` is every character but `\n` and `\r`, where the `regex` crate's
+    /// leaves out only `\n`.
+    #[test]
+    fn the_wildcard_excludes_both_line_ends() {
+        assert!(matches(".", "a"));
+        assert!(matches(".", "\u{10000}"));
+        assert!(!matches(".", "\n"));
+        assert!(!matches(".", "\r"));
+    }
+
+    /// `\d` is `\p{Nd}`, every decimal digit, and `\w` is everything but
+    /// punctuation, separators and "other": symbols are in, `_` is out.
+    #[test]
+    fn digits_and_word_characters_are_the_xsd_sets() {
+        assert!(matches("\\d", "\u{663}"), "ARABIC-INDIC DIGIT THREE");
+        assert!(!matches("\\D", "\u{663}"));
+        assert!(
+            !matches("\\d", "\u{2163}"),
+            "ROMAN NUMERAL FOUR is Nl, not Nd"
+        );
+
+        for c in ["a", "Z", "5", "+", "$", "\u{A9}", "\u{2163}", "\u{300}"] {
+            assert!(matches("\\w", c), "{c:?} is a word character");
+            assert!(!matches("\\W", c), "{c:?} is a word character");
+        }
+        for c in ["_", "-", ".", " ", "\u{A0}", "\t", "\u{AD}"] {
+            assert!(!matches("\\w", c), "{c:?} is not a word character");
+            assert!(matches("\\W", c), "{c:?} is not a word character");
+        }
+    }
+
+    /// A negated escape inside a positive class adds its complement. Spliced
+    /// in as `^0-9`, the `^` was a literal and `0-9` was added instead.
+    #[test]
+    fn a_negated_escape_inside_a_class_adds_its_complement() {
+        for (pattern, inside, outside) in [
+            ("[a\\D]", "x", "5"),
+            ("[a\\S]", "x", " "),
+            ("[a\\I]", "1", "b"),
+            ("[a\\C]", " ", "b"),
+            ("[a\\W]", "_", "b"),
+            ("[a\\P{L}]", "1", "b"),
+        ] {
+            assert!(
+                matches(pattern, inside),
+                "{pattern} should match {inside:?}"
+            );
+            assert!(matches(pattern, "a"), "{pattern} should match `a`");
+            assert!(
+                !matches(pattern, outside),
+                "{pattern} should not match {outside:?}"
+            );
+        }
+    }
+
+    /// `&&`, `--` and `~~` are set operations inside a `regex` class and
+    /// ordinary characters inside an XSD one.
+    #[test]
+    fn set_operators_of_the_engine_are_literals() {
+        assert!(matches("[a&&b]", "&"));
+        assert!(matches("[a&&b]", "a"));
+        assert!(matches("[a~~b]", "~"));
+        assert!(matches("[&]+", "&&"));
+        assert!(matches("a&&b", "a&&b"));
+    }
+
+    /// `G-[C]` is what is in G and not in C, whichever of them is negated.
+    #[test]
+    fn a_subtraction_keeps_each_negation_on_its_own_set() {
+        // Not a-z, and not a vowel. Negating the intersection instead let the
+        // vowels back in.
+        assert!(!matches("[^a-z-[aeiou]]", "a"));
+        assert!(!matches("[^a-z-[aeiou]]", "b"));
+        assert!(matches("[^a-z-[aeiou]]", "1"));
+        // a-z, less everything that is not a vowel: the vowels.
+        assert!(matches("[a-z-[^aeiou]]", "a"));
+        assert!(!matches("[a-z-[^aeiou]]", "b"));
+        // Nested: a-z, less the vowels other than `e`.
+        assert!(matches("[a-z-[aeiou-[e]]]", "e"));
+        assert!(!matches("[a-z-[aeiou-[e]]]", "a"));
+        assert!(matches("[a-z-[aeiou-[e]]]", "b"));
+        // A block, less a range.
+        assert!(!matches("[\\p{IsBasicLatin}-[a-z]]", "a"));
+        assert!(matches("[\\p{IsBasicLatin}-[a-z]]", "A"));
+    }
+
+    /// XSD 1.1 §G.4.1: after a character, `-` is a range unless `[`, `]` or
+    /// `-[` follows it, and neither end of a range is an unescaped `-`.
+    #[test]
+    fn hyphens_follow_the_character_group_rules() {
+        // A character of its own before `]`, first, after a range, or after
+        // a class escape.
+        assert!(matches("[a-]", "-"));
+        assert!(matches("[-a]", "-"));
+        assert!(matches("[--]", "-"));
+        assert!(matches("[a-d-z]", "-"));
+        assert!(matches("[a-d-z]", "z"));
+        assert!(!matches("[a-d-z]", "e"));
+        assert!(matches("[\\d-z]", "-"));
+        // Before `-[`, a character, and then the subtraction.
+        assert!(matches("[a--[b]]", "-"));
+        assert!(!matches("[a--[b]]", "b"));
+        // An escaped hyphen may end a range, or start one.
+        assert!(matches("[\\--z]", "a"));
+        assert!(matches("[!-\\-]", ","));
+
+        // The W3C suite's simple041 and simple042, among others.
+        for bad in ["[--z]", "[!--]", "[+--]", "[a-\\d]"] {
+            assert!(invalid(bad), "`{bad}` is not a regular expression");
+        }
+        assert!(matches("[\\d-]", "-"), "a class escape then `-` before `]`");
+    }
+
+    /// Mistakes in the pattern are the schema's, not the engine's limits: a
+    /// range that runs backwards, a bare `[` in a class, and a quantifier
+    /// whose bounds cross all came back as patterns this crate "could not
+    /// enforce".
+    #[test]
+    fn malformed_ranges_and_quantifiers_are_invalid() {
+        for bad in [
+            "[z-a]", "[a[b]", "[]", "[^]", "a{3,1}", "a{5,0}", "a{,3}", "a{010,9}", "a{1,2,3}",
+        ] {
+            assert!(invalid(bad), "`{bad}` is not a regular expression");
+        }
+        assert!(matches("a{0,0}", ""));
+        assert!(matches("a{2,}", "aaaa"));
+        assert!(matches("a{09,10}", "aaaaaaaaa"));
+        assert!(matches("[^^a]", "b"));
+        assert!(!matches("[^^a]", "^"));
+        assert!(matches("[a^]", "^"));
+        assert!(matches("[\\n-\\r]", "\u{B}"));
+    }
+
+    /// Whether the pattern compiles when read as the given XSD version.
+    fn compiles_as(version: Version, pattern: &str) -> bool {
+        PatternStep::compile_noting(&[pattern.to_string()], version).is_ok()
+    }
+
+    /// PCRE constructs are not XSD, and are refused rather than read as
+    /// literals. `ab*?bc` used to require a `?` between the `b`s, and
+    /// `(?:a)` the text `?:a`, so a schema written with them compiled and
+    /// then rejected the values its author meant to allow.
+    #[test]
+    fn pcre_constructs_are_not_patterns() {
+        for bad in [
+            "*a",
+            "+a",
+            "?a",
+            "{2}a",
+            "a**",
+            "a+*",
+            "ab*?bc",
+            "ab+?c",
+            "ab??c",
+            "a{1,3}?b",
+            "[ab]{0,16}*",
+            "(*)b",
+            "(?:a)b",
+            "(?i)a",
+            "(?=a)a",
+            "(?!a)b",
+            "(?#note)a",
+            "a]",
+            "a}",
+            "a|*b",
+        ] {
+            assert!(invalid(bad), "`{bad}` is not a regular expression");
+        }
+        // What XSD does write.
+        assert!(matches("a\\*\\?", "a*?"));
+        assert!(matches("a{2}b?", "aa"));
+        assert!(matches("\\{\\}\\]", "{}]"));
+    }
+
+    /// XSD 1.0 lets an unescaped `-` only open or close a group, and names
+    /// its blocks; XSD 1.1 allows the hyphen elsewhere and matches every
+    /// character for a block it does not know. Both from the W3C suite's
+    /// `reF20`, `reG26`, `reH19` and `reK88`, whose expectations differ by
+    /// version.
+    #[test]
+    fn the_versions_differ_on_hyphens_and_unknown_blocks() {
+        use Version::{Xsd10, Xsd11};
+        for pattern in [
+            "[^a-d-b-c]",
+            "[a-c-1-4x-z-7-9]*",
+            "[a-a-x-x]+",
+            "[a-k-z]",
+            "\\p{IsaA0-a9}",
+        ] {
+            assert!(
+                !compiles_as(Xsd10, pattern),
+                "`{pattern}` is not an XSD 1.0 pattern"
+            );
+            assert!(
+                compiles_as(Xsd11, pattern),
+                "`{pattern}` is an XSD 1.1 pattern"
+            );
+        }
+        // Where both allow a bare hyphen: first, last, before a subtraction,
+        // and after the `^` that negates the group.
+        for pattern in [
+            "[-a]",
+            "[a-]",
+            "[--]",
+            "[a--[b]]",
+            "[^-a]",
+            "[a\\-z]",
+            "\\p{IsBasicLatin}",
+        ] {
+            assert!(
+                compiles_as(Xsd10, pattern),
+                "`{pattern}` is an XSD 1.0 pattern"
+            );
+            assert!(
+                compiles_as(Xsd11, pattern),
+                "`{pattern}` is an XSD 1.1 pattern"
+            );
+        }
+    }
+
     #[test]
     fn the_engine_refusing_a_pattern_is_not_the_pattern_being_invalid() {
-        let e = PatternStep::compile_noting(&["(a{1000}){1000}".into()]);
+        let e = PatternStep::compile_noting(&["(a{1000}){1000}".into()], Version::Xsd11);
         let Err(StepError::Unsupported(e)) = e else {
             panic!("expected the engine to refuse it, got {e:?}");
         };
@@ -817,7 +1174,7 @@ mod tests {
             e.reason
         );
         assert!(matches!(
-            PatternStep::compile_noting(&["[^]".into()]),
+            PatternStep::compile_noting(&["[^]".into()], Version::Xsd11),
             Err(StepError::Invalid(_))
         ));
     }

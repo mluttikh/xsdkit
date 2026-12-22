@@ -254,9 +254,13 @@ def test_an_unknown_unicode_block_matches_anything_with_a_warning():
         f'<xs:schema xmlns:xs="{XS}"><xs:simpleType name="T"><xs:restriction base="xs:string">'
         '<xs:pattern value="\\p{IsKlingon}+"/></xs:restriction></xs:simpleType></xs:schema>'
     )
-    s, diagnostics = xsdkit.load_string(xsd, conformance="strict")
+    s, diagnostics = xsdkit.load_string(xsd, conformance="strict", version="1.1")
     assert [(d.code, d.severity) for d in diagnostics] == [("XSD1306", "warning")]
     assert s.type(None, "T").is_valid("anything at all")
+
+    # XSD 1.0 names its blocks, so there the name is simply wrong.
+    _, diagnostics = xsdkit.load_string(xsd, conformance="strict", version="1.0")
+    assert [(d.code, d.severity) for d in diagnostics] == [("XSD1306", "error")]
 
 
 def test_list_and_union_varieties():

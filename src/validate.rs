@@ -139,7 +139,7 @@ impl PreparedTypes {
                 continue;
             };
             for step in &simple.facets.patterns {
-                match PatternStep::compile_noting(step) {
+                match PatternStep::compile_noting(step, schemas.xsd_version) {
                     Ok((compiled, unknown)) => {
                         own[id.index()].push(compiled);
                         for block in unknown {
