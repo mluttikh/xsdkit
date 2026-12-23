@@ -405,7 +405,28 @@ impl Float {
     }
 }
 
+impl Float {
+    /// The bits, with one zero and one `NaN`, so that equal values have equal
+    /// keys.
+    pub(crate) fn equality_key(&self) -> u32 {
+        match self.0 {
+            0.0 => 0,
+            v if v.is_nan() => f32::NAN.to_bits(),
+            v => v.to_bits(),
+        }
+    }
+}
+
 impl Double {
+    /// See [`Float::equality_key`].
+    pub(crate) fn equality_key(&self) -> u64 {
+        match self.0 {
+            0.0 => 0,
+            v if v.is_nan() => f64::NAN.to_bits(),
+            v => v.to_bits(),
+        }
+    }
+
     pub(crate) fn parse_lexical(s: &str) -> Result<Self, String> {
         if let Some(v) = special_value(s) {
             return Ok(Self(v));
@@ -475,27 +496,41 @@ fn days_in_month(year: i64, month: u8) -> u8 {
     }
 }
 
-/// Orders two instants given as minutes from a common epoch, applying the rule
-/// that makes the temporal types only *partially* ordered.
+/// What the temporal types are compared by: whether there is a timezone, then
+/// the instant as whole minutes in UTC and the attoseconds left over.
+///
+/// Two values of one type are equal exactly when their keys are, which is what
+/// lets a table hash them.
+///
+/// Whole minutes and a remainder, rather than one count of attoseconds. The
+/// year is unbounded in the lexical space, and `6044555555555-06-06T22:13:00`
+/// is a perfectly good dateTime whose attosecond count does not fit in an
+/// `i128`. Comparing the pair lexicographically is the same comparison,
+/// because the remainder is non-negative and below a minute.
+pub(crate) type InstantKey = (bool, i128, i128);
+
+/// Orders two instants, applying the rule that makes the temporal types only
+/// *partially* ordered.
 ///
 /// A value carrying no timezone does not name an instant; it names every
 /// instant its 28-hour window could stand for. So it is ordered against a
 /// value that does carry one only when the whole window falls to one side, and
 /// otherwise the two are incomparable — which is a real answer, not a failure.
-fn compare_instants(a: i128, a_zoned: bool, b: i128, b_zoned: bool) -> Option<std::cmp::Ordering> {
+fn compare_instants(a: InstantKey, b: InstantKey) -> Option<std::cmp::Ordering> {
     const FOURTEEN_HOURS: i128 = 14 * 60;
+    let ((a_zoned, a_min, a_rest), (b_zoned, b_min, b_rest)) = (a, b);
     match (a_zoned, b_zoned) {
-        (true, true) | (false, false) => Some(a.cmp(&b)),
+        (true, true) | (false, false) => Some((a_min, a_rest).cmp(&(b_min, b_rest))),
         (false, true) => {
-            if a + FOURTEEN_HOURS < b {
+            if (a_min + FOURTEEN_HOURS, a_rest) < (b_min, b_rest) {
                 Some(std::cmp::Ordering::Less)
-            } else if a - FOURTEEN_HOURS > b {
+            } else if (a_min - FOURTEEN_HOURS, a_rest) > (b_min, b_rest) {
                 Some(std::cmp::Ordering::Greater)
             } else {
                 None
             }
         }
-        (true, false) => compare_instants(b, b_zoned, a, a_zoned).map(std::cmp::Ordering::reverse),
+        (true, false) => compare_instants(b, a).map(std::cmp::Ordering::reverse),
     }
 }
 
@@ -654,26 +689,16 @@ impl fmt::Display for GMonthDay {
     }
 }
 
+impl GMonthDay {
+    /// See [`InstantKey`].
+    pub(crate) fn instant_key(&self) -> InstantKey {
+        (self.offset.is_some(), i128::from(self.utc_minutes()), 0)
+    }
+}
+
 impl PartialOrd for GMonthDay {
-    /// The timezone rule, same as every other temporal type: a value without
-    /// one names a 28-hour-wide window, so it is ordered against a value with
-    /// one only when the whole window falls to one side.
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        const FOURTEEN_HOURS: i32 = 14 * 60;
-        let (a, b) = (self.utc_minutes(), other.utc_minutes());
-        match (self.offset, other.offset) {
-            (Some(_), Some(_)) | (None, None) => Some(a.cmp(&b)),
-            (None, Some(_)) => {
-                if a + FOURTEEN_HOURS < b {
-                    Some(std::cmp::Ordering::Less)
-                } else if a - FOURTEEN_HOURS > b {
-                    Some(std::cmp::Ordering::Greater)
-                } else {
-                    None
-                }
-            }
-            (Some(_), None) => other.partial_cmp(self).map(std::cmp::Ordering::reverse),
-        }
+        compare_instants(self.instant_key(), other.instant_key())
     }
 }
 
@@ -768,15 +793,17 @@ macro_rules! gregorian {
             }
         }
 
+        impl $name {
+            /// See [`InstantKey`].
+            pub(crate) fn instant_key(&self) -> InstantKey {
+                let $iv = self;
+                (self.offset.is_some(), $instant, 0)
+            }
+        }
+
         impl PartialOrd for $name {
             fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-                let f = |$iv: &Self| $instant;
-                compare_instants(
-                    f(self),
-                    self.offset.is_some(),
-                    f(other),
-                    other.offset.is_some(),
-                )
+                compare_instants(self.instant_key(), other.instant_key())
             }
         }
     };
@@ -968,22 +995,18 @@ impl fmt::Display for Time {
     }
 }
 
+impl Time {
+    /// See [`InstantKey`].
+    pub(crate) fn instant_key(&self) -> InstantKey {
+        let minutes = i128::from(self.hour) * 60 + i128::from(self.minute)
+            - i128::from(self.offset.unwrap_or(0));
+        (self.offset.is_some(), minutes, self.second)
+    }
+}
+
 impl PartialOrd for Time {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        // A time spans one day, so nothing here can overflow; it uses the pair
-        // form anyway so both types answer with the same code.
-        let split = |v: &Self| {
-            (
-                i128::from(v.hour) * 60 + i128::from(v.minute) - i128::from(v.offset.unwrap_or(0)),
-                v.second,
-            )
-        };
-        compare_split(
-            split(self),
-            self.offset.is_some(),
-            split(other),
-            other.offset.is_some(),
-        )
+        compare_instants(self.instant_key(), other.instant_key())
     }
 }
 
@@ -1048,15 +1071,17 @@ impl fmt::Display for Date {
     }
 }
 
+impl Date {
+    /// See [`InstantKey`].
+    pub(crate) fn instant_key(&self) -> InstantKey {
+        let minutes = utc_minutes(self.year, self.month, self.day, 0, self.offset);
+        (self.offset.is_some(), minutes, 0)
+    }
+}
+
 impl PartialOrd for Date {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        let m = |v: &Self| utc_minutes(v.year, v.month, v.day, 0, v.offset);
-        compare_instants(
-            m(self),
-            self.offset.is_some(),
-            m(other),
-            other.offset.is_some(),
-        )
+        compare_instants(self.instant_key(), other.instant_key())
     }
 }
 
@@ -1158,57 +1183,23 @@ impl fmt::Display for DateTime {
     }
 }
 
-impl PartialOrd for DateTime {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        // Whole minutes and the remainder within the minute, rather than one
-        // count of 10^-18 seconds. The year is unbounded in the lexical space,
-        // and `6044555555555-06-06T22:13:00` is a perfectly good dateTime
-        // whose attosecond count does not fit in an `i128`. Splitting keeps
-        // each half small, and comparing the pair lexicographically is the
-        // same comparison, because the remainder is non-negative and below a
-        // minute.
-        let split = |v: &Self| {
-            (
-                utc_minutes(
-                    v.date.year,
-                    v.date.month,
-                    v.date.day,
-                    i64::from(v.time.hour) * 60 + i64::from(v.time.minute),
-                    v.date.offset,
-                ),
-                v.time.second,
-            )
-        };
-        compare_split(
-            split(self),
-            self.date.offset.is_some(),
-            split(other),
-            other.date.offset.is_some(),
-        )
+impl DateTime {
+    /// See [`InstantKey`].
+    pub(crate) fn instant_key(&self) -> InstantKey {
+        let minutes = utc_minutes(
+            self.date.year,
+            self.date.month,
+            self.date.day,
+            i64::from(self.time.hour) * 60 + i64::from(self.time.minute),
+            self.date.offset,
+        );
+        (self.date.offset.is_some(), minutes, self.time.second)
     }
 }
 
-/// The order rule for an instant given as (whole minutes, the remainder within
-/// the minute).
-fn compare_split(
-    a: (i128, i128),
-    a_zoned: bool,
-    b: (i128, i128),
-    b_zoned: bool,
-) -> Option<std::cmp::Ordering> {
-    const FOURTEEN_HOURS: i128 = 14 * 60;
-    match (a_zoned, b_zoned) {
-        (true, true) | (false, false) => Some(a.cmp(&b)),
-        (false, true) => {
-            if (a.0 + FOURTEEN_HOURS, a.1) < b {
-                Some(std::cmp::Ordering::Less)
-            } else if (a.0 - FOURTEEN_HOURS, a.1) > b {
-                Some(std::cmp::Ordering::Greater)
-            } else {
-                None
-            }
-        }
-        (true, false) => compare_split(b, b_zoned, a, a_zoned).map(std::cmp::Ordering::reverse),
+impl PartialOrd for DateTime {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        compare_instants(self.instant_key(), other.instant_key())
     }
 }
 
@@ -1755,6 +1746,24 @@ fn compare_magnitude(a: (u128, i32), b: (u128, i32)) -> std::cmp::Ordering {
         out
     };
     pad(&ad).cmp(&pad(&bd))
+}
+
+impl PrecisionDecimal {
+    /// What equality compares, except that `NaN` has one: the special value,
+    /// if it is one, and the number.
+    pub(crate) fn equality_key(&self) -> (Option<&'static str>, Decimal) {
+        let zero = Decimal::from_integer(0);
+        match self.0 {
+            Pd::NaN => (Some("NaN"), zero),
+            Pd::Infinity { negative: true } => (Some("-INF"), zero),
+            Pd::Infinity { negative: false } => (Some("INF"), zero),
+            Pd::Finite {
+                negative,
+                coefficient,
+                exponent,
+            } => (None, Decimal::new(negative, coefficient, exponent)),
+        }
+    }
 }
 
 impl PartialEq for PrecisionDecimal {

@@ -117,9 +117,6 @@ fn parse_one(text: &str, is_field: bool, names: &mut dyn PathNames) -> Result<Pa
         // `.` is the context node, meaningful only as the whole path or as a
         // leading step.
         if *part == "." {
-            if !last || !steps.is_empty() || i > 0 {
-                continue;
-            }
             continue;
         }
         let attr = part
@@ -141,9 +138,6 @@ fn parse_one(text: &str, is_field: bool, names: &mut dyn PathNames) -> Result<Pa
             Some(ns) => Step::AnyIn(ns),
             None => Step::Element(name),
         });
-    }
-    if is_field && attribute.is_none() && steps.is_empty() {
-        // `.` alone: the field is the target node's own content.
     }
     Ok(Path {
         descendant_or_self,
@@ -251,45 +245,100 @@ impl Paths {
 // Matching a document as it streams past
 // ---------------------------------------------------------------------------
 
+use crate::atomic::{Decimal, InstantKey};
 use crate::model::IdcId;
+use crate::values::{QNameValue, Value};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
-/// One key tuple.
-///
-/// Typed values rather than text, because keys compare in the *value* space
-/// and text cannot see that: `1.0` and `1.00` are one decimal, and
-/// `07:00:00Z` and `12:00:00+05:00` are one instant written from two
-/// timezones.
-pub(crate) type Key = Vec<Option<crate::values::Value>>;
+/// The fields of one node, as they were read.
+pub(crate) type Fields = Vec<Option<crate::values::Value>>;
 
-/// Whether two field values are the same key component.
+/// One key: the fields of a node that has them all, reduced to what equality
+/// looks at.
 ///
-/// Ordered types answer in the value space; for the rest — strings, booleans,
-/// QNames, the binaries — structural equality *is* value equality.
-pub(crate) fn value_eq(a: &crate::values::Value, b: &crate::values::Value) -> bool {
-    use crate::values::Value::List;
-    match (a, b) {
-        (List(x), List(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| value_eq(p, q)),
-        // A one-item list and the value it holds are the same key. That is
-        // what lets a `keyref` whose field is a list refer to a key whose
-        // field is atomic, which the specification allows and real schemas
-        // rely on.
-        (List(x), y) if x.len() == 1 => value_eq(&x[0], y),
-        (x, List(y)) if y.len() == 1 => value_eq(x, &y[0]),
-        _ => match a.partial_cmp_value(b) {
-            Some(o) => o == std::cmp::Ordering::Equal,
-            None => a == b,
-        },
-    }
+/// Typed rather than text, because keys compare in the *value* space and text
+/// cannot see that: `1.0` and `1.00` are one decimal, and `07:00:00Z` and
+/// `12:00:00+05:00` are one instant written from two timezones.
+///
+/// Reduced, so that a table can hash it. Asking every key seen so far whether
+/// it was this one made a document of forty thousand keys take four seconds.
+pub(crate) type Key = Vec<KeyValue>;
+
+/// The key `fields` spell, or `None` if one is absent.
+pub(crate) fn key(fields: &Fields) -> Option<Key> {
+    fields
+        .iter()
+        .map(|f| f.as_ref().map(KeyValue::of))
+        .collect()
 }
 
-/// Whether two tuples are the same key.
-pub(crate) fn key_eq(a: &Key, b: &Key) -> bool {
-    a.len() == b.len()
-        && a.iter().zip(b).all(|(x, y)| match (x, y) {
-            (Some(x), Some(y)) => value_eq(x, y),
-            (None, None) => true,
-            _ => false,
-        })
+/// One component of a key. Two are equal exactly when the values are.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum KeyValue {
+    /// The datatypes a string distinguishes, with which one it is: an
+    /// `xs:anyURI` is no `xs:string`, whatever it spells.
+    Text(Kind, String),
+    Boolean(bool),
+    /// `xs:decimal` and the integers under it, which share a value space.
+    Number(Decimal),
+    PrecisionDecimal(Option<&'static str>, Decimal),
+    Float(u32),
+    Double(u64),
+    /// A duration too long to place on a calendar, as months and seconds.
+    Unplaced(i64, i128),
+    Duration(Box<[(i128, i128); 4]>),
+    YearMonthDuration(i64),
+    DayTimeDuration(i128),
+    Instant(Kind, InstantKey),
+    Binary(Kind, Vec<u8>),
+    QName(QNameValue),
+    List(Vec<KeyValue>),
+}
+
+/// Which variant of [`Value`] a component came from.
+type Kind = std::mem::Discriminant<Value>;
+
+impl KeyValue {
+    pub(crate) fn of(value: &Value) -> Self {
+        let kind = std::mem::discriminant(value);
+        match value {
+            Value::String(s) | Value::AnyUri(s) => Self::Text(kind, s.clone()),
+            Value::Boolean(b) => Self::Boolean(*b),
+            Value::Decimal(d) => Self::Number(*d),
+            Value::Integer(n) => Self::Number(Decimal::from_integer(*n)),
+            Value::PrecisionDecimal(p) => {
+                let (special, number) = p.equality_key();
+                Self::PrecisionDecimal(special, number)
+            }
+            Value::Float(v) => Self::Float(v.equality_key()),
+            Value::Double(v) => Self::Double(v.equality_key()),
+            Value::Duration(d) => match crate::values::duration_key(d) {
+                Some(instants) => Self::Duration(Box::new(instants)),
+                None => Self::Unplaced(d.total_months(), d.total_seconds()),
+            },
+            Value::YearMonthDuration(d) => Self::YearMonthDuration(d.total_months()),
+            Value::DayTimeDuration(d) => Self::DayTimeDuration(d.total_seconds()),
+            Value::DateTime(v) => Self::Instant(kind, v.instant_key()),
+            Value::Time(v) => Self::Instant(kind, v.instant_key()),
+            Value::Date(v) => Self::Instant(kind, v.instant_key()),
+            Value::GYearMonth(v) => Self::Instant(kind, v.instant_key()),
+            Value::GYear(v) => Self::Instant(kind, v.instant_key()),
+            Value::GMonthDay(v) => Self::Instant(kind, v.instant_key()),
+            Value::GDay(v) => Self::Instant(kind, v.instant_key()),
+            Value::GMonth(v) => Self::Instant(kind, v.instant_key()),
+            Value::HexBinary(b) | Value::Base64Binary(b) => Self::Binary(kind, b.clone()),
+            Value::QName(q) => Self::QName(q.clone()),
+            // A one-item list and the value it holds are the same key. That is
+            // what lets a `keyref` whose field is a list refer to a key whose
+            // field is atomic, which the specification allows and real schemas
+            // rely on.
+            Value::List(items) => match &items[..] {
+                [one] => Self::of(one),
+                _ => Self::List(items.iter().map(Self::of).collect()),
+            },
+        }
+    }
 }
 
 /// A constraint in force over one element and everything under it.
@@ -299,9 +348,79 @@ pub(crate) struct Scope {
     /// path relative to it starts here.
     pub depth: usize,
     /// Tuples seen, for `key` and `unique`.
-    pub keys: Vec<Key>,
-    /// Tuples that must match some key, for `keyref`.
-    pub refs: Vec<(Key, u32)>,
+    pub keys: KeyTable,
+    /// Tuples that must match some key, for `keyref`, each with the line it
+    /// is on. The fields and not the key, which cannot be shown to anyone.
+    pub refs: Vec<(Fields, u32)>,
+}
+
+/// The keys one constraint has at one element.
+///
+/// Hashed with the standard library's keyed hasher and not `fxhash`: the keys
+/// are whatever the document says, and one written to collide would bring back
+/// the scan this replaces.
+#[derive(Default, Debug)]
+pub(crate) struct KeyTable {
+    /// Each key, and whether it still identifies a node. Two children that
+    /// each pass one up leave it naming neither, and it is kept rather than
+    /// removed, or a third child would put it back.
+    keys: HashMap<Key, bool>,
+    /// How many identify nothing.
+    clashes: usize,
+}
+
+impl KeyTable {
+    /// Adds a key selected at this element. `false` if it was already there.
+    pub(crate) fn insert(&mut self, key: Key) -> bool {
+        self.keys.insert(key, true).is_none()
+    }
+
+    /// Whether `key` identifies a node.
+    pub(crate) fn resolves(&self, key: &Key) -> bool {
+        self.keys.get(key) == Some(&true)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// Takes in what another child of the same element passed up. A key they
+    /// share identifies neither node.
+    pub(crate) fn merge(&mut self, mut other: Self) {
+        // The smaller into the larger, so a key is moved at most as many times
+        // as its table can double. It comes to the same either way round.
+        if other.keys.len() > self.keys.len() {
+            std::mem::swap(self, &mut other);
+        }
+        for (key, identifies) in other.keys {
+            match self.keys.entry(key) {
+                Entry::Occupied(mut e) => {
+                    if e.insert(false) {
+                        self.clashes += 1;
+                    }
+                }
+                Entry::Vacant(e) => {
+                    e.insert(identifies);
+                    self.clashes += usize::from(!identifies);
+                }
+            }
+        }
+    }
+
+    /// The table of an element that selected `self` and whose children passed
+    /// up `children`: its own keys win over any of theirs.
+    pub(crate) fn over(mut self, mut children: Self) -> Self {
+        // What the children left identifying nothing goes no further.
+        if children.clashes > 0 {
+            children.keys.retain(|_, identifies| *identifies);
+            children.clashes = 0;
+        }
+        if children.keys.len() > self.keys.len() {
+            std::mem::swap(&mut self, &mut children);
+        }
+        self.keys.extend(children.keys);
+        self
+    }
 }
 
 /// A key table on its way up from the element that built it.
@@ -315,35 +434,7 @@ pub(crate) struct Inherited {
     pub constraint: IdcId,
     /// Path length at the element this table now belongs to.
     pub depth: usize,
-    pub keys: Vec<InheritedKey>,
-}
-
-pub(crate) struct InheritedKey {
-    pub key: Key,
-    /// Whether two children supplied it. Kept rather than removed, or a third
-    /// child would put it back.
-    pub clashes: bool,
-}
-
-impl Inherited {
-    /// Takes in what another child of the same element passed up.
-    pub(crate) fn merge(&mut self, from: Vec<Key>) {
-        // Only what was here before: keys within one child's table are
-        // distinct already.
-        let before = self.keys.len();
-        for key in from {
-            match self.keys[..before]
-                .iter_mut()
-                .find(|k| key_eq(&k.key, &key))
-            {
-                Some(k) => k.clashes = true,
-                None => self.keys.push(InheritedKey {
-                    key,
-                    clashes: false,
-                }),
-            }
-        }
-    }
+    pub keys: KeyTable,
 }
 
 /// A node the selector matched, whose fields are still filling in.
@@ -352,5 +443,131 @@ pub(crate) struct Target {
     pub scope: usize,
     /// Path length at the node itself.
     pub depth: usize,
-    pub fields: Key,
+    pub fields: Fields,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::datatypes::Builtin;
+
+    /// Whether two field values are the same key component, asked pairwise.
+    /// What [`KeyValue`] has to agree with.
+    fn value_eq(a: &Value, b: &Value) -> bool {
+        use Value::List;
+        match (a, b) {
+            (List(x), List(y)) => {
+                x.len() == y.len() && x.iter().zip(y).all(|(p, q)| value_eq(p, q))
+            }
+            (List(x), y) if x.len() == 1 => value_eq(&x[0], y),
+            (x, List(y)) if y.len() == 1 => value_eq(x, &y[0]),
+            _ => match a.partial_cmp_value(b) {
+                Some(o) => o == std::cmp::Ordering::Equal,
+                None => a == b,
+            },
+        }
+    }
+
+    /// Every way of writing the values below, in every datatype that will
+    /// have it, on its own and in lists.
+    fn values() -> Vec<Value> {
+        let numbers = "0 -0 0.0 1 1.0 1.00 +1 01 10 100 1e2 1e0 -1 0.1 .1 0.10 INF -INF \
+                       170141183460469231731687303715884105727 16777216 16777217";
+        let times = "2020-01-01T00:00:00 2020-01-01T00:00:00Z 2020-01-01T05:00:00+05:00 \
+                     2019-12-31T24:00:00Z 2020-01-01T00:00:00.0Z 2020-01-01T00:00:00.5Z \
+                     2020-01-01T00:00:00.50Z 2020-01-01T14:00:00 6044555555555-06-06T22:13:00 \
+                     00:00:00 00:00:00Z 05:00:00+05:00 24:00:00 12:00:00.10 12:00:00.1 \
+                     2020-01-01 2020-01-01Z 2020-01-01+05:00 2020-01-01+14:00 2019-12-31-10:00 \
+                     2020 2020Z 2020+00:00 -0001 2020-01 2020-01Z --01-01 --01-01Z --01 --01Z \
+                     ---01 ---01Z ---31+14:00 ---02-10:00 --02-29 --03-01";
+        let durations = "P1Y P12M P365D P366D P1M P30D P31D P400Y P4800M P146097D P0D PT0S P0M \
+                         PT24H P1D PT86400S PT1.5S PT1.50S -P1D -PT24H P1M1D P1DT1M \
+                         PT424206887777785H P768614336404564650Y";
+        let other = "a b true false 0A 0a AA== a:b";
+        let mut out = Vec::new();
+        for b in Builtin::all() {
+            for lex in [numbers, times, durations, other]
+                .iter()
+                .flat_map(|s| s.split_whitespace())
+            {
+                out.extend(crate::values::parse(*b, lex).ok());
+            }
+        }
+        // One of each spelling per variant is plenty for the lists.
+        let step = (out.len() / 60).max(1);
+        let some: Vec<Value> = out.iter().step_by(step).cloned().collect();
+        out.push(Value::List(Vec::new()));
+        for v in &some {
+            out.push(Value::List(vec![v.clone()]));
+            out.push(Value::List(vec![v.clone(), v.clone()]));
+        }
+        out
+    }
+
+    #[test]
+    fn a_reduced_value_is_equal_exactly_when_the_value_is() {
+        let values = values();
+        let keys: Vec<KeyValue> = values.iter().map(KeyValue::of).collect();
+        let (mut same, mut kinds) = (0, std::collections::HashSet::new());
+        for (i, a) in values.iter().enumerate() {
+            kinds.insert(std::mem::discriminant(a));
+            for (j, b) in values.iter().enumerate() {
+                assert_eq!(keys[i] == keys[j], value_eq(a, b), "{a:?} and {b:?}");
+                same += usize::from(i < j && keys[i] == keys[j]);
+            }
+        }
+        assert!(same > 1000, "only {same} pairs were equal");
+        // Every datatype but QName, which needs bindings to parse.
+        assert!(kinds.len() >= 21, "only {} kinds of value", kinds.len());
+    }
+
+    /// `NaN` compares equal to nothing, itself included, but it *is* itself,
+    /// and a key goes by either.
+    #[test]
+    fn nan_is_the_same_key_as_nan() {
+        for b in [Builtin::Float, Builtin::Double, Builtin::PrecisionDecimal] {
+            let nan = || KeyValue::of(&crate::values::parse(b, "NaN").unwrap());
+            assert_eq!(nan(), nan(), "{b}");
+        }
+    }
+
+    fn table(keys: &[i128]) -> KeyTable {
+        let mut t = KeyTable::default();
+        for k in keys {
+            assert!(t.insert(vec![KeyValue::of(&Value::Integer(*k))]));
+        }
+        t
+    }
+
+    fn resolved(t: &KeyTable) -> Vec<i128> {
+        (0..10)
+            .filter(|k| t.resolves(&vec![KeyValue::of(&Value::Integer(*k))]))
+            .collect()
+    }
+
+    /// Whichever table is the larger, and however many children there are.
+    #[test]
+    fn a_key_two_tables_share_identifies_nothing() {
+        for (a, b) in [(&[1, 2][..], &[2, 3, 4][..]), (&[2, 3, 4], &[1, 2])] {
+            let mut t = table(a);
+            t.merge(table(b));
+            assert_eq!(resolved(&t), [1, 3, 4]);
+            // A third child does not bring it back.
+            t.merge(table(&[2, 5]));
+            assert_eq!(resolved(&t), [1, 3, 4, 5]);
+            // The element's own key does, as its own.
+            assert_eq!(resolved(&table(&[2]).over(t)), [1, 2, 3, 4, 5]);
+        }
+    }
+
+    /// A key that clashed goes no further up, so one of the same value from
+    /// elsewhere is not affected by it.
+    #[test]
+    fn a_clash_is_not_passed_on() {
+        let mut t = table(&[1, 2]);
+        t.merge(table(&[2]));
+        let mut up = KeyTable::default().over(t);
+        up.merge(table(&[2]));
+        assert_eq!(resolved(&up), [1, 2]);
+    }
 }

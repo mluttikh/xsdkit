@@ -254,3 +254,78 @@ fn a_wide_content_model_does_not_compile_in_cubic_time() {
         );
     }
 }
+
+/// `n` keys and a reference to each, the keys in groups of `per_box`. The
+/// `keyref` is on the root and the `key` on the box, so every table is passed
+/// up and merged with its siblings'.
+fn keyed_document(n: usize, per_box: usize) -> String {
+    let mut s = String::from("<doc>");
+    for b in 0..n / per_box {
+        s.push_str("<box>");
+        for i in 0..per_box {
+            s.push_str(&format!(r#"<item id="{}"/>"#, b * per_box + i));
+        }
+        s.push_str("</box>");
+    }
+    for i in 0..n {
+        s.push_str(&format!(r#"<ref to="{i}.0"/>"#));
+    }
+    s.push_str("</doc>");
+    s
+}
+
+#[test]
+fn checking_keys_does_not_scale_quadratically() {
+    // Each key was compared with every key before it, each reference with
+    // every key, and each table with the one it was merged into: forty
+    // thousand keys took four seconds.
+    let xsd = format!(
+        r#"<xs:schema xmlns:xs="{XS}">
+             <xs:element name="doc">
+               <xs:complexType><xs:sequence>
+                 <xs:element name="box" maxOccurs="unbounded">
+                   <xs:complexType><xs:sequence>
+                     <xs:element name="item" maxOccurs="unbounded">
+                       <xs:complexType><xs:attribute name="id" type="xs:integer"/></xs:complexType>
+                     </xs:element>
+                   </xs:sequence></xs:complexType>
+                   <xs:key name="k"><xs:selector xpath="item"/><xs:field xpath="@id"/></xs:key>
+                 </xs:element>
+                 <xs:element name="ref" maxOccurs="unbounded">
+                   <xs:complexType><xs:attribute name="to" type="xs:decimal"/></xs:complexType>
+                 </xs:element>
+               </xs:sequence></xs:complexType>
+               <xs:keyref name="r" refer="k">
+                 <xs:selector xpath="ref"/><xs:field xpath="@to"/>
+               </xs:keyref>
+             </xs:element>
+           </xs:schema>"#
+    );
+    let schemas = SchemaSetBuilder::new()
+        .text(xsd, "urn:scale")
+        .compile()
+        .into_result()
+        .expect("the generated schema must compile");
+    let time = |doc: &str| {
+        let start = Instant::now();
+        let report = schemas.document_validator().validate(doc);
+        let elapsed = start.elapsed();
+        assert!(report.is_valid(), "{}", report.diagnostics);
+        elapsed
+    };
+    for (shape, boxes) in [("one table", 1), ("many tables", 500)] {
+        let doc = |n: usize| keyed_document(n, n / boxes);
+        let (small, large) = (doc(2_000), doc(8_000));
+        time(&small); // warm up
+        let best = |doc: &str| (0..3).map(|_| time(doc)).min().unwrap();
+        let (small, large) = (best(&small), best(&large));
+
+        // Four times the keys. Linear says four; quadratic says sixteen.
+        let ratio = large.as_secs_f64() / small.as_secs_f64().max(1e-6);
+        assert!(
+            ratio < 8.0,
+            "{shape} grew {ratio:.1}x for 4x the keys ({small:?} -> {large:?}); \
+             something is comparing keys pairwise again"
+        );
+    }
+}
