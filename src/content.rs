@@ -626,12 +626,9 @@ pub(crate) fn build_all(
         } else {
             build_one(schemas, &particles)
         };
-        let open = schemas[id]
-            .as_complex()
-            .and_then(|c| c.open_content.clone());
         models[id.index()] = Some(Content {
             model,
-            open,
+            open: effective_open_content(schemas, id),
             siblings: named_elements(schemas, &particles),
             sibling_decls: named_declarations(schemas, &particles),
         });
@@ -675,6 +672,35 @@ pub(crate) fn build_all(
 /// there — an ancestor's particles are not part of a restricting type's
 /// content.
 pub(crate) fn effective_particles(schemas: &Schemas, id: TypeId) -> Vec<ParticleId> {
+    extension_chain(schemas, id)
+        .into_iter()
+        .filter_map(|t| schemas[t].as_complex()?.content.particle())
+        .collect()
+}
+
+/// The open content around a type's effective content model.
+///
+/// An extension keeps its base's and may add to it: with an `xs:openContent`
+/// of its own, what either admits is admitted, where and how its own says.
+/// `mode="none"` adds nothing and takes nothing away.
+fn effective_open_content(schemas: &Schemas, id: TypeId) -> Option<OpenContent> {
+    let own = extension_chain(schemas, id)
+        .into_iter()
+        .filter_map(|t| schemas[t].as_complex()?.open_content.as_ref());
+    own.fold(None, |inherited: Option<OpenContent>, own| {
+        Some(OpenContent {
+            mode: own.mode,
+            wildcard: match inherited {
+                Some(base) => own.wildcard.union(&base.wildcard),
+                None => own.wildcard.clone(),
+            },
+        })
+    })
+}
+
+/// The types whose content adds up to this one's: itself and what it extends,
+/// outermost base first.
+fn extension_chain(schemas: &Schemas, id: TypeId) -> Vec<TypeId> {
     let mut chain = Vec::new();
     let mut cur = id;
     let mut guard = 0usize;
@@ -695,9 +721,6 @@ pub(crate) fn effective_particles(schemas: &Schemas, id: TypeId) -> Vec<Particle
     }
     chain.reverse();
     chain
-        .into_iter()
-        .filter_map(|t| schemas[t].as_complex()?.content.particle())
-        .collect()
 }
 
 fn build_one(schemas: &Schemas, particles: &[ParticleId]) -> ContentModel {
@@ -1287,6 +1310,9 @@ pub struct ContentMatcher<'a> {
     matched_wildcard: Option<ProcessContents>,
     /// Per-member counts, for an `xs:all` model.
     counts: Vec<u32>,
+    /// Whether `suffix` open content has begun. It follows the declared
+    /// content, so none of that may come after it.
+    in_suffix: bool,
     started: bool,
     failed: bool,
 }
@@ -1309,6 +1335,7 @@ impl<'a> ContentMatcher<'a> {
             matched: None,
             matched_wildcard: None,
             counts,
+            in_suffix: false,
             started: false,
             failed: false,
         }
@@ -1322,6 +1349,7 @@ impl<'a> ContentMatcher<'a> {
         }
         self.matched_wildcard = None;
         let ok = match self.model {
+            _ if self.in_suffix => false,
             ContentModel::Empty => false,
             ContentModel::Automaton(a) => self.step_automaton(a, name),
             ContentModel::All(g) => Self::step_all(
@@ -1342,6 +1370,7 @@ impl<'a> ContentMatcher<'a> {
         // makes interleaved open content a shuffle rather than a sequence.
         if self.open_admits(name) {
             self.matched = None;
+            self.in_suffix = self.open.is_some_and(|o| o.mode == OpenContentMode::Suffix);
             self.matched_wildcard = self.open.map(|o| o.wildcard.process_contents);
             return true;
         }
@@ -1437,7 +1466,12 @@ impl<'a> ContentMatcher<'a> {
         matched: &mut Option<ElementId>,
         wildcard: &mut Option<ProcessContents>,
     ) -> bool {
-        for (i, m) in g.members.iter().enumerate() {
+        // Declarations before wildcards, whichever is written first: XSD 1.1
+        // gives a child both could take to the declaration.
+        let is_wildcard = |m: &AllMember| matches!(m.label, Label::Wildcard);
+        let members = || g.members.iter().enumerate();
+        let elements = members().filter(|(_, m)| !is_wildcard(m));
+        for (i, m) in elements.chain(members().filter(|(_, m)| is_wildcard(m))) {
             let decl = match &m.label {
                 Label::Element(_) => m
                     .admits
@@ -1478,6 +1512,7 @@ impl<'a> ContentMatcher<'a> {
         }
         self.matched_wildcard = None;
         let ok = match self.model {
+            _ if self.in_suffix => false,
             ContentModel::Empty => false,
             ContentModel::Automaton(a) => self.step_automaton_foreign(a, ns_uri, local),
             ContentModel::All(g) => Self::step_all_foreign(
@@ -1495,6 +1530,7 @@ impl<'a> ContentMatcher<'a> {
         }
         if self.open_admits_uri(ns_uri, local) {
             self.matched = None;
+            self.in_suffix = self.open.is_some_and(|o| o.mode == OpenContentMode::Suffix);
             self.matched_wildcard = self.open.map(|o| o.wildcard.process_contents);
             return true;
         }

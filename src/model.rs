@@ -704,12 +704,21 @@ impl Wildcard {
         Wildcard {
             namespace: self.namespace.union(&other.namespace),
             process_contents: self.process_contents,
-            not_qname: self
-                .not_qname
-                .iter()
-                .filter(|q| other.not_qname.contains(q))
-                .copied()
-                .collect(),
+            // A name one of them bars stays barred unless the other admits it,
+            // which takes more than not barring it by name.
+            not_qname: {
+                let refuses =
+                    |w: &Wildcard, q: &QName| !w.namespace.admits(q.ns) || w.not_qname.contains(q);
+                let mut out: Vec<QName> = Vec::new();
+                for (names, w) in [(&self.not_qname, other), (&other.not_qname, self)] {
+                    for q in names.iter().filter(|q| refuses(w, q)) {
+                        if !out.contains(q) {
+                            out.push(*q);
+                        }
+                    }
+                }
+                out
+            },
             not_defined: self.not_defined && other.not_defined,
             not_defined_sibling: self.not_defined_sibling && other.not_defined_sibling,
         }
