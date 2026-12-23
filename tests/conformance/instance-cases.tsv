@@ -4,8 +4,8 @@
 #
 # runs                      41992
 # not scored                66
-# as XSD 1.0   valid accepted 11316/11324   invalid rejected 9068/9082
-# as XSD 1.1   valid accepted 11878/11906   invalid rejected 9538/9680
+# as XSD 1.0   valid accepted 11317/11324   invalid rejected 9070/9082
+# as XSD 1.1   valid accepted 11879/11906   invalid rejected 9540/9680
 #
 # Re-bless with XSDKIT_BLESS=1; see tests/w3c_suite.rs.
 
@@ -1135,12 +1135,12 @@ ElemDecl/valueconstraint00601m5/valueConstraint00601m5_p.xml@1.0	valid	accept	-
 ElemDecl/valueconstraint00601m5/valueConstraint00601m5_p.xml@1.1	valid	accept	-
 ElemDecl/valueconstraint00601m7/valueConstraint00601m7_p.xml@1.0	valid	accept	-
 ElemDecl/valueconstraint00601m7/valueConstraint00601m7_p.xml@1.1	valid	accept	-
-ElemDecl/valueconstraint00701m1/valueConstraint00701m1_n.xml@1.0	invalid	accept	-
-ElemDecl/valueconstraint00701m1/valueConstraint00701m1_n.xml@1.1	invalid	accept	-
+ElemDecl/valueconstraint00701m1/valueConstraint00701m1_n.xml@1.0	invalid	reject	XSD2004
+ElemDecl/valueconstraint00701m1/valueConstraint00701m1_n.xml@1.1	invalid	reject	XSD2004
 ElemDecl/valueconstraint00701m1/valueConstraint00701m1_p.xml@1.0	valid	accept	-
 ElemDecl/valueconstraint00701m1/valueConstraint00701m1_p.xml@1.1	valid	accept	-
-ElemDecl/valueconstraint00801m1/valueConstraint00801m1_n.xml@1.0	invalid	accept	-
-ElemDecl/valueconstraint00801m1/valueConstraint00801m1_n.xml@1.1	invalid	accept	-
+ElemDecl/valueconstraint00801m1/valueConstraint00801m1_n.xml@1.0	invalid	reject	XSD2004
+ElemDecl/valueconstraint00801m1/valueConstraint00801m1_n.xml@1.1	invalid	reject	XSD2004
 ElemDecl/valueconstraint00801m1/valueConstraint00801m1_p.xml@1.0	valid	accept	-
 ElemDecl/valueconstraint00801m1/valueConstraint00801m1_p.xml@1.1	valid	accept	-
 ElemDecl/valueconstraint00901m1/valueConstraint00901m1_n.xml@1.0	invalid	reject	XSD2004
@@ -40702,8 +40702,8 @@ Simple/simple054/simple054.n01.xml@1.0	invalid	reject	XSD2008
 Simple/simple054/simple054.n01.xml@1.1	invalid	reject	XSD2008
 Simple/simple055/simple055.n01.xml@1.0	invalid	reject	XSD2015
 Simple/simple055/simple055.n01.xml@1.1	invalid	reject	XSD2015
-Simple/simple085/simple085.v01.xml@1.0	valid	reject	XSD2004
-Simple/simple085/simple085.v01.xml@1.1	valid	reject	XSD2004
+Simple/simple085/simple085.v01.xml@1.0	valid	accept	-
+Simple/simple085/simple085.v01.xml@1.1	valid	accept	-
 Simple/simple086/simple086.n01.xml@1.0	invalid	reject	XSD2004
 Simple/simple086/simple086.n01.xml@1.1	invalid	reject	XSD2004
 Simple/simple086/simple086.n02.xml@1.0	invalid	reject	XSD2004

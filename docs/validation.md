@@ -237,7 +237,8 @@ when a default means something different from an explicit value.
 - Default and fixed values, for attributes and for elements with simple
   content — an empty element takes the value its declaration supplies, and
   `from_schema` on the event says the schema wrote it rather than the
-  document. An element with *mixed* content does not take one yet.
+  document. An element with *mixed* content does not take one yet, though what
+  it does contain is held to a `fixed` value.
 - Character and entity references, resolved into the value: `caf&#233;` is
   `café`, not `caf`.
 - Encoding detection — hand `validate` the raw `bytes` rather than decoding

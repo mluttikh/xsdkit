@@ -40,6 +40,7 @@ use quick_xml::escape::EscapeError;
 use quick_xml::events::Event;
 use quick_xml::events::attributes::AttrError;
 use quick_xml::name::ResolveResult;
+use std::borrow::Cow;
 use std::ops::ControlFlow;
 
 /// How deeply elements may nest in an instance document.
@@ -812,11 +813,14 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             }
             let position = (reader.buffer_position() as usize).min(xml.len());
             if position > counted {
-                // Bytes, not chars: a UTF-8 continuation byte is never
-                // `\n`, so counting them cannot land mid-character.
-                line += xml.as_bytes()[counted..position]
-                    .iter()
-                    .filter(|b| **b == b'\n')
+                // Bytes, not chars: a UTF-8 continuation byte is never a line
+                // ending, so counting them cannot land mid-character. A `\r`
+                // ends a line unless a `\n` follows to do it.
+                let bytes = xml.as_bytes();
+                line += (counted..position)
+                    .filter(|&i| {
+                        bytes[i] == b'\n' || (bytes[i] == b'\r' && bytes.get(i + 1) != Some(&b'\n'))
+                    })
                     .count() as u32;
                 counted = position;
             }
@@ -888,7 +892,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                         }
                         Ok(text) => {
                             if let Some(f) = self.stack.last_mut() {
-                                f.text.push_str(&text);
+                                f.text.push_str(&line_endings(&text));
                             }
                         }
                         Err(e) => self.error(DiagCode::MalformedXml, line, e.to_string()),
@@ -945,7 +949,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                     }
                     if let Ok(text) = std::str::from_utf8(c.as_ref()) {
                         if let Some(f) = self.stack.last_mut() {
-                            f.text.push_str(text);
+                            f.text.push_str(&line_endings(text));
                         }
                     }
                 }
@@ -1869,6 +1873,26 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             });
         } else {
             let mixed = self.v.schemas.content_is_mixed(ty);
+            let fixed = frame
+                .declaration
+                .and_then(|d| self.v.schemas[d].value_constraint.as_ref())
+                .filter(|c| c.is_fixed())
+                .map(|c| c.value().to_string());
+            // Mixed content fixed at a value is that text and nothing else.
+            // There is no type to compare in, so it is compared as written.
+            // An empty element takes the value, as one with a simple type does.
+            if let Some(want) = fixed.filter(|_| mixed) {
+                if frame.has_children {
+                    self.error(
+                        DiagCode::InvalidValue,
+                        line,
+                        format!("`{shown}` is fixed at `{want}`, so it cannot contain elements"),
+                    );
+                } else if !frame.text.is_empty() && frame.text != want {
+                    let msg = format!("`{shown}` is fixed at `{want}`, not `{}`", frame.text);
+                    self.error(DiagCode::InvalidValue, line, msg);
+                }
+            }
             if !mixed && !frame.text.trim().is_empty() {
                 self.error(
                     DiagCode::UnexpectedText,
@@ -1908,6 +1932,19 @@ fn xsi_type(attrs: &[RawAttr]) -> Option<&RawAttr> {
     attrs
         .iter()
         .find(|a| a.namespace.as_deref() == Some(XSI) && a.local == "type")
+}
+
+/// Text with its line endings as XML has them: `\r\n`, and `\r` on its own,
+/// are one `\n` before anything else looks at them. A `&#13;` is not one, and
+/// does not come through here.
+///
+/// Without this a value depended on the machine its document was saved on.
+fn line_endings(text: &str) -> Cow<'_, str> {
+    if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 /// Reads an element's attributes with their prefixes resolved.

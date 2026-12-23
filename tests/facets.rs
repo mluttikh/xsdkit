@@ -899,3 +899,26 @@ fn an_enumeration_can_list_nan() {
     assert!(accepts(&body, "NaN"));
     assert!(!accepts(&body, "1"));
 }
+
+/// A pattern sees the value after whitespace has been dealt with: collapsed
+/// for a list, and as the member that took the value has it for a union.
+#[test]
+fn a_pattern_on_a_list_or_a_union_sees_normalized_text() {
+    let list = r#"<xs:simpleType name="A"><xs:list itemType="xs:int"/></xs:simpleType>
+        <xs:simpleType name="B"><xs:restriction base="tns:A">
+          <xs:pattern value="[0-9]+ [0-9]+"/></xs:restriction></xs:simpleType>"#;
+    assert!(accepts(list, " 1\n  2 "));
+    assert!(!accepts(list, "1 2 3"));
+
+    let union = r#"<xs:simpleType name="A"><xs:union memberTypes="xs:int tns:S"/></xs:simpleType>
+        <xs:simpleType name="S"><xs:union memberTypes="xs:date xs:string"/></xs:simpleType>
+        <xs:simpleType name="B"><xs:restriction base="tns:A">
+          <xs:pattern value="[0-9\-]+|[a-z]+"/></xs:restriction></xs:simpleType>"#;
+    assert!(accepts(union, " 12 "), "xs:int collapses");
+    assert!(
+        accepts(union, " 2020-01-01 "),
+        "so does xs:date, a union deeper"
+    );
+    assert!(accepts(union, "ab"));
+    assert!(!accepts(union, " ab "), "xs:string keeps its spaces");
+}
