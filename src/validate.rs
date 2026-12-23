@@ -531,6 +531,20 @@ impl<'a> ValueValidator<'a> {
             .find(|m| self.validate(*m, lexical).is_ok())
     }
 
+    /// The type each whitespace-separated token of a value is checked against:
+    /// a list's item type, or the type itself.
+    pub(crate) fn item_type(&self, ty: TypeId) -> TypeId {
+        let prepared = self.prepared.types.get(ty.index()).and_then(Option::as_ref);
+        prepared.and_then(|p| p.item).unwrap_or(ty)
+    }
+
+    /// The member types of a union, in declaration order; `None` for a type
+    /// that is not one.
+    pub(crate) fn members(&self, ty: TypeId) -> Option<&'a [TypeId]> {
+        let p = self.prepared.types.get(ty.index())?.as_ref()?;
+        (p.variety == Variety::Union).then_some(&p.members[..])
+    }
+
     fn variety(&self, ty: TypeId) -> Option<Variety> {
         Some(self.prepared.types.get(ty.index())?.as_ref()?.variety)
     }

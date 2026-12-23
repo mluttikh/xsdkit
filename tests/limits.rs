@@ -405,4 +405,16 @@ mod references {
             assert!(!is_valid(&c.schemas, "<r>x</r>"), "{body}");
         }
     }
+
+    /// Which member an identifier belongs to is looked for inside unions too,
+    /// and that search has to end as well.
+    #[test]
+    fn an_identifier_in_a_union_that_contains_itself_is_looked_for_once() {
+        let body = r#"<xs:simpleType name="U"><xs:union memberTypes="U V xs:IDREF"/></xs:simpleType>
+                      <xs:simpleType name="V"><xs:union memberTypes="U xs:int"/></xs:simpleType>
+                      <xs:element name="r" type="U"/>"#;
+        let c = compile_as(body, Conformance::Lax);
+        is_valid(&c.schemas, "<r>a</r>");
+        assert!(is_valid(&c.schemas, "<r>5</r>"));
+    }
 }
