@@ -4,8 +4,8 @@
 #
 # runs                      41992
 # not scored                66
-# as XSD 1.0   valid accepted 11312/11324   invalid rejected 9067/9082
-# as XSD 1.1   valid accepted 11867/11906   invalid rejected 9532/9680
+# as XSD 1.0   valid accepted 11312/11324   invalid rejected 9068/9082
+# as XSD 1.1   valid accepted 11867/11906   invalid rejected 9533/9680
 #
 # Re-bless with XSDKIT_BLESS=1; see tests/w3c_suite.rs.
 
@@ -41596,8 +41596,8 @@ suntest/idc001.nogen/idc001.nogen.v01.xml@1.0	valid	accept	-
 suntest/idc001.nogen/idc001.nogen.v01.xml@1.1	valid	accept	-
 suntest/idc004.nogen/idc004.nogen.n00.xml@1.0	invalid	reject	XSD2014
 suntest/idc004.nogen/idc004.nogen.n00.xml@1.1	invalid	reject	XSD2014
-suntest/idc004.nogen/idc004.nogen.n01.xml@1.0	invalid	accept	-
-suntest/idc004.nogen/idc004.nogen.n01.xml@1.1	invalid	accept	-
+suntest/idc004.nogen/idc004.nogen.n01.xml@1.0	invalid	reject	XSD2020
+suntest/idc004.nogen/idc004.nogen.n01.xml@1.1	invalid	reject	XSD2020
 suntest/idc004.nogen/idc004.nogen.n02.xml@1.0	invalid	reject	XSD2016
 suntest/idc004.nogen/idc004.nogen.n02.xml@1.1	invalid	reject	XSD2016
 suntest/idc004.nogen/idc004.nogen.n03.xml@1.0	invalid	reject	XSD2016

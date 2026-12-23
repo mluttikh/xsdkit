@@ -192,6 +192,9 @@ pub enum DiagCode {
     /// An element carries `xsi:nil` where its declaration does not allow one:
     /// the declaration is not `nillable`, or it has a `fixed` value.
     NilNotAllowed,
+    /// A field of an identity constraint selects more than one node, so it
+    /// has no one value to compare.
+    AmbiguousKeyField,
 }
 
 impl DiagCode {
@@ -206,7 +209,7 @@ impl DiagCode {
     /// compile until it is added here. That matters: the hand-written list
     /// this replaced had drifted six codes behind the enum — the whole
     /// XSD13xx family — so nothing was checking them for a duplicate number.
-    pub const ALL: [DiagCode; 45] = [
+    pub const ALL: [DiagCode; 46] = [
         DiagCode::MalformedXml,
         DiagCode::NotASchemaDocument,
         DiagCode::UnknownSchemaElement,
@@ -252,6 +255,7 @@ impl DiagCode {
         DiagCode::UnknownEntity,
         DiagCode::InconsistentDeclarations,
         DiagCode::NilNotAllowed,
+        DiagCode::AmbiguousKeyField,
     ];
 
     /// The stable printed form, e.g. `XSD1201`.
@@ -306,6 +310,7 @@ impl DiagCode {
             DiagCode::UnknownEntity => "XSD2017",
             DiagCode::InconsistentDeclarations => "XSD2018",
             DiagCode::NilNotAllowed => "XSD2019",
+            DiagCode::AmbiguousKeyField => "XSD2020",
         }
     }
 }
@@ -502,7 +507,8 @@ mod tests {
                 | DiagCode::UnresolvedKeyRef
                 | DiagCode::UnknownEntity
                 | DiagCode::InconsistentDeclarations
-                | DiagCode::NilNotAllowed => {}
+                | DiagCode::NilNotAllowed
+                | DiagCode::AmbiguousKeyField => {}
             }
         }
         assert_eq!(seen.len(), DiagCode::ALL.len());
