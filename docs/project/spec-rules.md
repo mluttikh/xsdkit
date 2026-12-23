@@ -11,9 +11,9 @@ for what `xsdkit` does about each entry.
 
 | enforced | rules |
 |---|---|
-| yes | 89 |
+| yes | 91 |
 | in part | 31 |
-| no | 19 |
+| no | 17 |
 | nothing to enforce | 4 |
 
 **This is not code coverage, and the difference is the point.** Region
@@ -159,7 +159,7 @@ enforced by a check nobody has ever seen fire.
 
 ## Part 2: Datatypes
 
-51 rules, of which 44 enforced.
+51 rules, of which 46 enforced.
 
 ### Schema Component Constraints
 
@@ -185,11 +185,11 @@ enforced by a check nobody has ever seen fire.
 | [minInclusive valid restriction](https://www.w3.org/TR/xmlschema11-2/#minInclusive-valid-restriction) | yes | `src/facets.rs` — narrowing check |  |
 | [minLength <= maxLength](https://www.w3.org/TR/xmlschema11-2/#minLength-less-than-equal-to-maxLength) | yes | `src/facets.rs` — the pair check |  |
 | [minLength valid restriction](https://www.w3.org/TR/xmlschema11-2/#minLength-valid-restriction) | yes | `src/facets.rs` — narrowing check |  |
-| [timezone valid restriction](https://www.w3.org/TR/xmlschema11-2/#timezone-valid-restriction) | **no** | `src/values.rs` — the facet is enforced against values; narrowing it across a restriction step is not checked |  |
+| [timezone valid restriction](https://www.w3.org/TR/xmlschema11-2/#timezone-valid-restriction) | yes | `src/facets.rs` — a step may not loosen required or prohibited |  |
 | [totalDigits valid restriction](https://www.w3.org/TR/xmlschema11-2/#totalDigits-valid-restriction) | yes | `src/facets.rs` — narrowing check |  |
 | [Valid restriction of assertions](https://www.w3.org/TR/xmlschema11-2/#cos-assertions-restriction) | **no** | assertions are not evaluated, so a restriction of them is not checked |  |
 | [Valid restriction of pattern](https://www.w3.org/TR/xmlschema11-2/#cos-pattern-restriction) | by construction | `src/validate.rs` — patterns intersect down the chain, so a step can only narrow |  |
-| [whiteSpace valid restriction](https://www.w3.org/TR/xmlschema11-2/#whiteSpace-valid-restriction) | **no** | a step may widen whiteSpace from collapse back to preserve |  |
+| [whiteSpace valid restriction](https://www.w3.org/TR/xmlschema11-2/#whiteSpace-valid-restriction) | yes | `src/facets.rs` — a step may only normalize more than it inherits, from a built-in type included |  |
 
 ### Schema Representation Constraints
 

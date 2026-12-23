@@ -703,3 +703,199 @@ fn explicit_timezone_is_enforced() {
         "`prohibited` must reject a value that carries one"
     );
 }
+
+// ---------------------------------------------------------------------------
+// What a restriction may do to the facets it inherits
+// ---------------------------------------------------------------------------
+
+/// `A` restricts `base` with one set of facets, and `B` restricts `A` with
+/// another.
+fn two_steps(base: &str, first: &str, second: &str) -> String {
+    format!(
+        r#"<xs:simpleType name="A"><xs:restriction base="{base}">{first}</xs:restriction></xs:simpleType>
+           <xs:simpleType name="B"><xs:restriction base="tns:A">{second}</xs:restriction></xs:simpleType>"#
+    )
+}
+
+/// `kind="value"`, as the element that declares it.
+fn facet(f: &str) -> String {
+    match f.split_once('=') {
+        Some((kind, value)) => format!(r#"<xs:{kind} value={value}/>"#),
+        None => String::new(),
+    }
+}
+
+/// The comparison used to ask only about a bound of the same kind, so writing
+/// the other kind got past it.
+#[test]
+fn a_bound_may_not_widen_one_of_the_other_kind() {
+    for (first, second, narrows) in [
+        (r#"minExclusive="10""#, r#"minInclusive="1""#, false),
+        (r#"minExclusive="10""#, r#"minInclusive="10""#, false),
+        (r#"minExclusive="10""#, r#"minInclusive="11""#, true),
+        (r#"minInclusive="10""#, r#"minExclusive="9""#, false),
+        (r#"minInclusive="10""#, r#"minExclusive="10""#, true),
+        (r#"maxExclusive="10""#, r#"maxInclusive="10""#, false),
+        (r#"maxExclusive="10""#, r#"maxInclusive="9""#, true),
+        (r#"maxInclusive="10""#, r#"maxExclusive="11""#, false),
+        (r#"maxInclusive="10""#, r#"maxExclusive="10""#, true),
+    ] {
+        let body = two_steps("xs:int", &facet(first), &facet(second));
+        let found = count(&body, DiagCode::ConflictingFacets);
+        assert_eq!(found, usize::from(!narrows), "{first} then {second}");
+    }
+}
+
+/// `fixed="true"` was read by nothing at all.
+#[test]
+fn a_fixed_facet_may_be_repeated_and_not_changed() {
+    for (base, first, second, kept) in [
+        ("xs:string", r#"maxLength="5""#, r#"maxLength="5""#, true),
+        ("xs:string", r#"maxLength="5""#, r#"maxLength="4""#, false),
+        ("xs:string", r#"length="5""#, r#"length="5""#, true),
+        (
+            "xs:string",
+            r#"whiteSpace="replace""#,
+            r#"whiteSpace="collapse""#,
+            false,
+        ),
+        (
+            "xs:decimal",
+            r#"totalDigits="5""#,
+            r#"totalDigits="4""#,
+            false,
+        ),
+        // One value, written two ways.
+        (
+            "xs:decimal",
+            r#"minInclusive="5.0""#,
+            r#"minInclusive="5""#,
+            true,
+        ),
+        (
+            "xs:decimal",
+            r#"minInclusive="5.0""#,
+            r#"minInclusive="6""#,
+            false,
+        ),
+        (
+            "xs:dateTime",
+            r#"explicitTimezone="optional""#,
+            r#"explicitTimezone="required""#,
+            false,
+        ),
+    ] {
+        let fixed = facet(first).replace("/>", r#" fixed=" 1 "/>"#);
+        let found = count(
+            &two_steps(base, &fixed, &facet(second)),
+            DiagCode::ConflictingFacets,
+        );
+        assert_eq!(found, usize::from(!kept), "{first} then {second}");
+        clean(&two_steps(base, &facet(first), &facet(first)));
+    }
+
+    // It holds for every type below, not only the next one.
+    let body = two_steps(
+        "xs:string",
+        r#"<xs:maxLength value="5" fixed="true"/>"#,
+        r#"<xs:minLength value="1"/>"#,
+    ) + r#"<xs:simpleType name="C"><xs:restriction base="tns:B">
+             <xs:maxLength value="4"/></xs:restriction></xs:simpleType>"#;
+    assert_eq!(count(&body, DiagCode::ConflictingFacets), 1);
+}
+
+/// What a built-in type fixes without declaring a facet counts as inherited.
+#[test]
+fn whitespace_timezones_and_fractions_only_narrow() {
+    for (base, facets, narrows) in [
+        ("xs:string", r#"whiteSpace="preserve""#, true),
+        ("xs:token", r#"whiteSpace="replace""#, false),
+        ("xs:int", r#"whiteSpace="preserve""#, false),
+        ("xs:int", r#"whiteSpace="collapse""#, true),
+        ("xs:NMTOKENS", r#"whiteSpace="preserve""#, false),
+        ("xs:int", r#"fractionDigits="0""#, true),
+        ("xs:int", r#"fractionDigits="1""#, false),
+        ("xs:dateTimeStamp", r#"explicitTimezone="required""#, true),
+        ("xs:dateTimeStamp", r#"explicitTimezone="optional""#, false),
+    ] {
+        let body = two_steps(base, &facet(facets), "");
+        let found = count(&body, DiagCode::ConflictingFacets);
+        assert_eq!(found, usize::from(!narrows), "{base} with {facets}");
+    }
+    let body = two_steps(
+        "xs:date",
+        &facet(r#"explicitTimezone="prohibited""#),
+        &facet(r#"explicitTimezone="optional""#),
+    );
+    assert_eq!(count(&body, DiagCode::ConflictingFacets), 1);
+}
+
+/// The datatypes of these attributes collapse whitespace.
+#[test]
+fn space_around_a_count_or_a_keyword_is_not_part_of_it() {
+    for (base, facets) in [
+        ("xs:string", r#"maxLength=" 5 ""#),
+        ("xs:string", "minLength=\"\n1\t\""),
+        ("xs:string", r#"whiteSpace=" collapse ""#),
+        ("xs:decimal", r#"totalDigits=" 5 ""#),
+        ("xs:decimal", r#"fractionDigits=" 1 ""#),
+        ("xs:date", r#"explicitTimezone=" required ""#),
+    ] {
+        clean(&two_steps(base, &facet(facets), ""));
+    }
+    let body = two_steps("xs:string", &facet(r#"maxLength="5 5""#), "");
+    assert_eq!(count(&body, DiagCode::InvalidAttributeValue), 1);
+}
+
+/// Whether each value is valid against `type B` of [`two_steps`].
+fn accepts(body: &str, lexical: &str) -> bool {
+    let c = SchemaSetBuilder::new()
+        .version(Version::Xsd11)
+        .text(schema(body), "mem://main.xsd")
+        .compile();
+    let s = c.into_result().unwrap_or_else(|d| panic!("{d}"));
+    let ty = s.type_id(Some(NS), "B").expect("declared");
+    s.value_validator().validate(ty, lexical).is_ok()
+}
+
+/// A bound asks for a value on one side of it. One that has no order against
+/// it is on neither, and used to pass every bound.
+#[test]
+fn a_value_no_bound_can_be_compared_with_is_outside_it() {
+    for (base, bound, value, within) in [
+        (
+            "xs:dateTime",
+            r#"maxInclusive="2020-01-01T00:00:00Z""#,
+            "2020-01-01T00:00:00",
+            false,
+        ),
+        // Fourteen hours clear of it, so ordered after all.
+        (
+            "xs:dateTime",
+            r#"maxInclusive="2020-01-01T00:00:00Z""#,
+            "2019-12-31T00:00:00",
+            true,
+        ),
+        ("xs:duration", r#"maxInclusive="P1M""#, "P30D", false),
+        ("xs:duration", r#"maxInclusive="P1M""#, "P27D", true),
+        ("xs:float", r#"minInclusive="0""#, "NaN", false),
+        ("xs:float", r#"minInclusive="NaN""#, "NaN", true),
+        ("xs:float", r#"minInclusive="NaN""#, "1", false),
+        ("xs:float", r#"minExclusive="NaN""#, "NaN", false),
+        // A literal only XSD 1.1 reads is a bound like any other.
+        ("xs:gYear", r#"minInclusive="0000""#, "-0001", false),
+        ("xs:gYear", r#"minInclusive="0000""#, "0001", true),
+    ] {
+        let body = two_steps(base, &facet(bound), "");
+        assert_eq!(accepts(&body, value), within, "{value} under {bound}");
+    }
+}
+
+/// An enumeration asks for a value equal *or identical*, and `NaN` is the
+/// second without being the first.
+#[test]
+fn an_enumeration_can_list_nan() {
+    let body = two_steps("xs:double", &facet(r#"enumeration="NaN""#), "");
+    assert!(accepts(&body, "NaN"));
+    assert!(!accepts(&body, "1"));
+}

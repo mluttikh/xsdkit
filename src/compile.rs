@@ -860,12 +860,12 @@ fn resolve_simple_content(l: &mut Loader<'_>) {
     // validates against. That is only knowable once the chain can be walked,
     // which is here — and the walk must not see these types half-built, so
     // they are filled in first.
-    for (anon, owner) in std::mem::take(&mut l.simple_content_facets) {
+    for (anon, owner, inline) in std::mem::take(&mut l.simple_content_facets) {
         let base_of_owner = match l.types.get(owner.0) {
             TypeDefinition::Complex(c) => c.base,
             TypeDefinition::Simple(_) => continue,
         };
-        let resolved = simple_content_of(l, base_of_owner);
+        let resolved = inline.unwrap_or_else(|| simple_content_of(l, base_of_owner));
         // A restriction of a list or union is still one, so the variety and
         // its members come from the type being restricted.
         let inherited = match l.types.get(resolved.0) {

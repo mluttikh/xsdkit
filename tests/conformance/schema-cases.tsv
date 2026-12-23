@@ -5,7 +5,7 @@
 # runs                      10511
 # not scored (queried)      4
 # as XSD 1.0   valid accepted 4562/4573   invalid rejected 174/221
-# as XSD 1.1   valid accepted 5238/5248   invalid rejected 332/469
+# as XSD 1.1   valid accepted 5238/5248   invalid rejected 346/469
 # accepted as 1.0 and rejected as 1.1: 0, of 4786 groups run as both
 #
 # Re-bless with XSDKIT_BLESS=1; see tests/w3c_suite.rs.
@@ -9360,9 +9360,9 @@ PrecisionDecimalTests/d3_3_4si18@1.1	invalid	reject	XSD1005
 PrecisionDecimalTests/d3_3_4si19@1.1	invalid	reject	XSD1307
 PrecisionDecimalTests/d3_3_4si20@1.1	invalid	reject	XSD1305
 PrecisionDecimalTests/d3_3_4si21@1.1	invalid	reject	XSD1306
-PrecisionDecimalTests/d3_3_4si22@1.1	invalid	accept	-
+PrecisionDecimalTests/d3_3_4si22@1.1	invalid	reject	XSD1307
 PrecisionDecimalTests/d3_3_4si23@1.1	invalid	reject	XSD1306
-PrecisionDecimalTests/d3_3_4si24@1.1	invalid	accept	-
+PrecisionDecimalTests/d3_3_4si24@1.1	invalid	reject	XSD1307
 PrecisionDecimalTests/d3_3_4si25@1.1	invalid	reject	XSD1307
 PrecisionDecimalTests/d3_3_4si26@1.1	invalid	reject	XSD1307
 PrecisionDecimalTests/d3_3_4si27@1.1	invalid	reject	XSD1307
@@ -10101,8 +10101,8 @@ XmlVersions/xv100noti@1.1	valid	accept	-
 Zone/zone001@1.1	valid	accept	-
 Zone/zone002@1.1	valid	accept	-
 Zone/zone003@1.1	valid	accept	-
-Zone/zone004@1.1	invalid	accept	-
-Zone/zone005@1.1	invalid	accept	-
+Zone/zone004@1.1	invalid	reject	XSD1307
+Zone/zone005@1.1	invalid	reject	XSD1307
 Zone/zone006@1.1	invalid	reject	XSD1005
 Zone/zone007@1.1	invalid	reject	XSD1305
 Zone/zone008@1.1	invalid	reject	XSD1305
@@ -10125,8 +10125,8 @@ Zone/zone404@1.1	valid	accept	-
 Zone/zone405@1.1	valid	accept	-
 Zone/zone406@1.1	invalid	reject	XSD1306
 Zone/zone407@1.1	invalid	reject	XSD1306
-Zone/zone408@1.1	invalid	accept	-
-Zone/zone409@1.1	invalid	accept	-
+Zone/zone408@1.1	invalid	reject	XSD1307
+Zone/zone409@1.1	invalid	reject	XSD1307
 allGroup/s3_3_6ii01@1.1	valid	accept	-
 allGroup/s3_3_6ii02@1.1	valid	accept	-
 allGroup/s3_3_6ii03@1.1	valid	accept	-
@@ -10230,11 +10230,11 @@ dateTimeStamp/d3_4_28si06@1.1	invalid	reject	XSD1307
 dateTimeStamp/d3_4_28si07@1.1	invalid	reject	XSD1307
 dateTimeStamp/d3_4_28si08@1.1	invalid	reject	XSD1307
 dateTimeStamp/d3_4_28si09@1.1	invalid	reject	XSD1307
-dateTimeStamp/d3_4_28si10@1.1	invalid	accept	-
-dateTimeStamp/d3_4_28si11@1.1	invalid	accept	-
+dateTimeStamp/d3_4_28si10@1.1	invalid	reject	XSD1307
+dateTimeStamp/d3_4_28si11@1.1	invalid	reject	XSD1307
 dateTimeStamp/d3_4_28si12@1.1	invalid	reject	XSD1307
 dateTimeStamp/d3_4_28si13@1.1	invalid	reject	XSD1306
-dateTimeStamp/d3_4_28si14@1.1	invalid	accept	-
+dateTimeStamp/d3_4_28si14@1.1	invalid	reject	XSD1307
 dateTimeStamp/d3_4_28si15@1.1	invalid	reject	XSD1306
 dateTimeStamp/d3_4_28si16@1.1	invalid	reject	XSD1307
 dateTimeStamp/d3_4_28si17@1.1	invalid	reject	XSD1306+XSD1307
@@ -10264,8 +10264,8 @@ dayTimeDuration/d3_4_27si06@1.1	invalid	reject	XSD1306
 dayTimeDuration/d3_4_27si07@1.1	invalid	reject	XSD1307
 dayTimeDuration/d3_4_27si08@1.1	invalid	reject	XSD1307
 dayTimeDuration/d3_4_27si09@1.1	invalid	reject	XSD1306
-dayTimeDuration/d3_4_27si10@1.1	invalid	accept	-
-dayTimeDuration/d3_4_27si11@1.1	invalid	reject	XSD1306
+dayTimeDuration/d3_4_27si10@1.1	invalid	reject	XSD1307
+dayTimeDuration/d3_4_27si11@1.1	invalid	reject	XSD1306+XSD1307
 dayTimeDuration/d3_4_27si12@1.1	invalid	reject	XSD1306
 dayTimeDuration/d3_4_27v01@1.1	valid	accept	-
 dayTimeDuration/d3_4_27v02@1.1	valid	accept	-
@@ -10300,8 +10300,8 @@ explicitTimezone/d4_3_16ii06@1.1	valid	accept	-
 explicitTimezone/d4_3_16ii07@1.1	valid	accept	-
 explicitTimezone/d4_3_16si01@1.1	invalid	reject	XSD1005
 explicitTimezone/d4_3_16si02@1.1	invalid	reject	XSD1307
-explicitTimezone/d4_3_16si03@1.1	invalid	accept	-
-explicitTimezone/d4_3_16si04@1.1	invalid	accept	-
+explicitTimezone/d4_3_16si03@1.1	invalid	reject	XSD1307
+explicitTimezone/d4_3_16si04@1.1	invalid	reject	XSD1307
 explicitTimezone/d4_3_16v01@1.1	valid	accept	-
 explicitTimezone/d4_3_16v02@1.1	valid	accept	-
 explicitTimezone/d4_3_16v03@1.1	valid	accept	-
@@ -10516,8 +10516,8 @@ yearMonthDuration/d3_4_26si06@1.1	invalid	reject	XSD1307
 yearMonthDuration/d3_4_26si07@1.1	invalid	reject	XSD1307
 yearMonthDuration/d3_4_26si08@1.1	invalid	reject	XSD1307
 yearMonthDuration/d3_4_26si09@1.1	invalid	reject	XSD1306
-yearMonthDuration/d3_4_26si10@1.1	invalid	accept	-
-yearMonthDuration/d3_4_26si11@1.1	invalid	accept	-
+yearMonthDuration/d3_4_26si10@1.1	invalid	reject	XSD1307
+yearMonthDuration/d3_4_26si11@1.1	invalid	reject	XSD1307
 yearMonthDuration/d3_4_26si12@1.1	invalid	reject	XSD1307
 yearMonthDuration/d3_4_26v01@1.1	valid	accept	-
 yearMonthDuration/d3_4_26v02@1.1	valid	accept	-

@@ -2976,3 +2976,43 @@ fn form_overrides_the_documents_default_in_both_directions() {
         );
     }
 }
+
+/// `simpleContent` restricted by an inline type *and* facets kept only the
+/// inline type.
+#[test]
+fn facets_beside_an_inline_simple_type_are_enforced() {
+    let s = schema(
+        r#"<xs:complexType name="Int"><xs:simpleContent>
+             <xs:extension base="xs:int"/></xs:simpleContent></xs:complexType>
+           <xs:element name="r"><xs:complexType><xs:simpleContent>
+             <xs:restriction base="tns:Int">
+               <xs:simpleType><xs:restriction base="xs:int">
+                 <xs:minInclusive value="0"/></xs:restriction></xs:simpleType>
+               <xs:maxInclusive value="5"/>
+             </xs:restriction></xs:simpleContent></xs:complexType></xs:element>
+           <xs:complexType name="Any"><xs:simpleContent>
+             <xs:extension base="xs:anySimpleType"/></xs:simpleContent></xs:complexType>
+           <xs:element name="l"><xs:complexType><xs:simpleContent>
+             <xs:restriction base="tns:Any">
+               <xs:simpleType><xs:list itemType="xs:int"/></xs:simpleType>
+               <xs:maxLength value="2"/>
+             </xs:restriction></xs:simpleContent></xs:complexType></xs:element>"#,
+    );
+    valid(&s, r#"<r xmlns="urn:example">4</r>"#);
+    invalid(
+        &s,
+        r#"<r xmlns="urn:example">9</r>"#,
+        DiagCode::InvalidValue,
+    );
+    invalid(
+        &s,
+        r#"<r xmlns="urn:example">-1</r>"#,
+        DiagCode::InvalidValue,
+    );
+    valid(&s, r#"<l xmlns="urn:example">1 2</l>"#);
+    invalid(
+        &s,
+        r#"<l xmlns="urn:example">1 2 3</l>"#,
+        DiagCode::InvalidValue,
+    );
+}

@@ -619,6 +619,11 @@ fn compose(base: &FacetSet, step: &FacetSet) -> FacetSet {
         out.max_inclusive = None;
     }
     out.assertions.extend(step.assertions.iter().cloned());
+    for kind in &step.fixed {
+        if !out.fixed.contains(kind) {
+            out.fixed.push(*kind);
+        }
+    }
     out
 }
 

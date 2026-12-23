@@ -305,7 +305,7 @@ pub(crate) struct Loader<'r> {
     /// Their base is the *base complex type's* simple content, which is not
     /// known until `resolve_simple_content` has walked the chain — too late
     /// for the ordinary fixup pass, so they wait here instead.
-    pub(crate) simple_content_facets: Vec<(TypeId, TypeId)>,
+    pub(crate) simple_content_facets: Vec<(TypeId, TypeId, Option<TypeId>)>,
 }
 
 const MAX_DEPTH: usize = 64;
@@ -1678,10 +1678,7 @@ impl<'r> Loader<'r> {
                         }
                     }
                 }
-                let (facets, namespaces) = self.read_facets(d, ctx);
-                let mut set = FacetSet::new().restrict(&facets);
-                set.namespaces = namespaces;
-                self.simple_mut(id).facets = set;
+                self.simple_mut(id).facets = self.read_facets(d, ctx);
             }
             "list" => {
                 self.set_simple_variety(id, Variety::List);
@@ -1748,28 +1745,31 @@ impl<'r> Loader<'r> {
         self.simple_mut(id).variety = v;
     }
 
-    /// The declared facets, and the namespace bindings any QName literal
-    /// among them would need.
-    fn read_facets(
-        &mut self,
-        node: roxmltree::Node,
-        ctx: &DocCtx,
-    ) -> (Vec<Facet>, Vec<(Option<String>, String)>) {
+    /// The facets one restriction step declares, with the namespace bindings
+    /// any QName literal among them would need.
+    fn read_facets(&mut self, node: roxmltree::Node, ctx: &DocCtx) -> FacetSet {
         let mut out = Vec::new();
         let mut namespaces = Vec::new();
+        let mut fixed = Vec::new();
         for c in node.children().filter(|n| reads(n, ctx.version)) {
             let v = c.attribute("value").unwrap_or_default();
+            // What a count or a keyword is read from: their datatypes collapse
+            // whitespace, so ` 5 ` is five. The bounds do so when they are
+            // parsed, by the type they bound, and a pattern or an enumeration
+            // may mean its spaces.
+            let word = WhiteSpace::Collapse.normalize(v);
+            let word = word.as_ref();
             let span = || Span::new(&ctx.uri, line_of(ctx, c));
             let facet = match c.tag_name().name() {
-                "length" => v.parse().ok().map(Facet::Length),
-                "minLength" => v.parse().ok().map(Facet::MinLength),
-                "maxLength" => v.parse().ok().map(Facet::MaxLength),
+                "length" => word.parse().ok().map(Facet::Length),
+                "minLength" => word.parse().ok().map(Facet::MinLength),
+                "maxLength" => word.parse().ok().map(Facet::MaxLength),
                 "pattern" => Some(Facet::Pattern(v.to_string())),
                 "enumeration" => {
                     qname_bindings(c, v, &mut namespaces);
                     Some(Facet::Enumeration(v.to_string()))
                 }
-                "whiteSpace" => match v {
+                "whiteSpace" => match word {
                     "preserve" => Some(Facet::WhiteSpace(WhiteSpace::Preserve)),
                     "replace" => Some(Facet::WhiteSpace(WhiteSpace::Replace)),
                     "collapse" => Some(Facet::WhiteSpace(WhiteSpace::Collapse)),
@@ -1779,13 +1779,13 @@ impl<'r> Loader<'r> {
                 "maxExclusive" => Some(Facet::MaxExclusive(v.to_string())),
                 "minInclusive" => Some(Facet::MinInclusive(v.to_string())),
                 "minExclusive" => Some(Facet::MinExclusive(v.to_string())),
-                "totalDigits" => v.parse().ok().map(Facet::TotalDigits),
+                "totalDigits" => word.parse().ok().map(Facet::TotalDigits),
                 // Signed, unlike every other count here: a scale of -2 says
                 // the value is a multiple of a hundred.
-                "minScale" => v.parse().ok().map(Facet::MinScale),
-                "maxScale" => v.parse().ok().map(Facet::MaxScale),
-                "fractionDigits" => v.parse().ok().map(Facet::FractionDigits),
-                "explicitTimezone" => match v {
+                "minScale" => word.parse().ok().map(Facet::MinScale),
+                "maxScale" => word.parse().ok().map(Facet::MaxScale),
+                "fractionDigits" => word.parse().ok().map(Facet::FractionDigits),
+                "explicitTimezone" => match word {
                     "optional" => Some(Facet::ExplicitTimezone(ExplicitTimezone::Optional)),
                     "required" => Some(Facet::ExplicitTimezone(ExplicitTimezone::Required)),
                     "prohibited" => Some(Facet::ExplicitTimezone(ExplicitTimezone::Prohibited)),
@@ -1807,7 +1807,12 @@ impl<'r> Loader<'r> {
                 }
             };
             match facet {
-                Some(f) => out.push(f),
+                Some(f) => {
+                    if flag(c, "fixed") {
+                        fixed.push(f.kind());
+                    }
+                    out.push(f);
+                }
                 None if not_a_facet(c.tag_name().name()) => {}
                 None => {
                     let n = c.tag_name().name();
@@ -1822,7 +1827,11 @@ impl<'r> Loader<'r> {
             }
         }
         self.check_step_facets(&out, &Span::new(&ctx.uri, line_of(ctx, node)));
-        (out, namespaces)
+        FacetSet {
+            namespaces,
+            fixed,
+            ..FacetSet::new().restrict(&out)
+        }
     }
 
     /// Facets that contradict each other *on this restriction element*.
@@ -1955,41 +1964,35 @@ impl<'r> Loader<'r> {
                     .filter(|n| reads(n, ctx.version))
                     .find(|c| c.tag_name().name() == "simpleType")
             });
-            match inline {
-                Some(c) => ContentType::Simple(self.read_simple_type(c, ctx, false)),
-                // A restriction may narrow the base's simple type with facets
-                // written straight under it, with no `xs:simpleType` wrapper.
-                // That declares a new simple type whose base is the one being
-                // restricted — and dropping the facets, as this used to,
-                // makes the whole restriction do nothing.
-                None => {
-                    let step = derivation_node
-                        .filter(|d| d.tag_name().name() == "restriction")
-                        .map(|d| self.read_facets(d, ctx));
-                    match step {
-                        Some((facets, namespaces)) if !facets.is_empty() => {
-                            let mut set = FacetSet::new().restrict(&facets);
-                            set.namespaces = namespaces;
-                            let anon =
-                                TypeId(self.types.push(TypeDefinition::Simple(SimpleType {
-                                    name: None,
-                                    base: TypeId::PLACEHOLDER,
-                                    variety: Variety::Atomic,
-                                    primitive: None,
-                                    builtin: None,
-                                    item_type: None,
-                                    member_types: Vec::new(),
-                                    facets: set,
-                                    final_: DerivationSet::default(),
-                                    annotation: None,
-                                    span: span.clone(),
-                                })));
-                            self.simple_content_facets.push((anon, id));
-                            ContentType::Simple(anon)
-                        }
-                        _ => ContentType::Simple(TypeId::PLACEHOLDER),
-                    }
+            let inline = inline.map(|c| self.read_simple_type(c, ctx, false));
+            // A restriction may narrow the simple type with facets written
+            // straight under it: the base's, or the one it carries inline when
+            // it does. That declares a new simple type whose base is the one
+            // being restricted — and dropping the facets, as this used to in
+            // either case, makes the whole restriction do nothing.
+            let facets = derivation_node
+                .filter(|d| d.tag_name().name() == "restriction")
+                .map(|d| self.read_facets(d, ctx))
+                .filter(|f| *f != FacetSet::new());
+            match facets {
+                Some(facets) => {
+                    let anon = TypeId(self.types.push(TypeDefinition::Simple(SimpleType {
+                        name: None,
+                        base: TypeId::PLACEHOLDER,
+                        variety: Variety::Atomic,
+                        primitive: None,
+                        builtin: None,
+                        item_type: None,
+                        member_types: Vec::new(),
+                        facets,
+                        final_: DerivationSet::default(),
+                        annotation: None,
+                        span: span.clone(),
+                    })));
+                    self.simple_content_facets.push((anon, id, inline));
+                    ContentType::Simple(anon)
                 }
+                None => ContentType::Simple(inline.unwrap_or(TypeId::PLACEHOLDER)),
             }
         } else {
             match particle {

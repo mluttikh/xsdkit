@@ -61,6 +61,17 @@ pub enum Value {
 }
 
 impl Value {
+    /// Whether this is the `NaN` of one of the types that has it, which equals
+    /// nothing and yet is itself.
+    fn is_nan(&self) -> bool {
+        match self {
+            Value::Float(v) => v.partial_cmp(v).is_none(),
+            Value::Double(v) => v.partial_cmp(v).is_none(),
+            Value::PrecisionDecimal(v) => v.partial_cmp(v).is_none(),
+            _ => false,
+        }
+    }
+
     /// The value's length as the `length` family of facets counts it:
     /// characters for strings, octets for binary, items for a list.
     ///
@@ -853,6 +864,29 @@ fn violation(facet: &'static str, message: impl Into<String>) -> FacetViolation 
     }
 }
 
+/// Whether an enumeration lists `NaN` and the value is one. It asks for a value
+/// equal *or identical*, and `NaN` is itself without being equal to itself.
+/// The W3C suite expects this of the IEEE types and not of
+/// `xs:precisionDecimal`.
+fn is_enumerated_nan(listed: &Value, value: &Value) -> bool {
+    matches!(
+        (listed, value),
+        (Value::Float(_), Value::Float(_)) | (Value::Double(_), Value::Double(_))
+    ) && listed.is_nan()
+        && value.is_nan()
+}
+
+/// The value a facet's literal names, in whichever version of the language has
+/// it: 1.1 reads some that 1.0 does not, the year `0000` and `+INF` among them.
+/// The schema was already checked against its own version, so a literal neither
+/// reads has been reported.
+fn facet_value(builtin: Builtin, lexical: &str, ns: &dyn Namespaces) -> Option<Value> {
+    [Version::Xsd10, Version::Xsd11].into_iter().find_map(|v| {
+        let cx = ParseContext::new().version(v).namespaces(ns);
+        parse_with(builtin, lexical, &cx).ok()
+    })
+}
+
 /// Checks a value against a composed facet set.
 ///
 /// `pattern` is **not** checked here. Patterns constrain the *lexical* form,
@@ -926,9 +960,8 @@ pub fn check_facets(
         // with the facet. Every other datatype ignores them.
         let ns = &facets.namespaces;
         let matched = allowed.iter().any(|lex| {
-            parse_with(builtin, lex, &ParseContext::new().namespaces(ns))
-                .map(|v| &v == value)
-                .unwrap_or(false)
+            facet_value(builtin, lex, ns)
+                .is_some_and(|v| &v == value || is_enumerated_nan(&v, value))
         });
         if !matched {
             return Err(violation(
@@ -963,9 +996,16 @@ pub fn check_facets(
     }
 
     let bound = |name: &'static str, lex: &str, ok: fn(std::cmp::Ordering) -> bool| {
-        let limit = parse(builtin, lex).ok()?;
-        let ord = value.partial_cmp_value(&limit)?;
-        (!ok(ord)).then(|| violation(name, format!("`{value}` violates {name} `{lex}`")))
+        let limit = facet_value(builtin, lex, &NoNamespaces)?;
+        // A value with no order against the bound does not satisfy it: a
+        // dateTime with no timezone may or may not come before one that has
+        // one, and `P1M` may or may not be longer than `P30D`. `NaN` has no
+        // order against anything, and is within an inclusive bound of `NaN`.
+        let within = match value.partial_cmp_value(&limit) {
+            Some(ord) => ok(ord),
+            None => ok(std::cmp::Ordering::Equal) && value.is_nan() && limit.is_nan(),
+        };
+        (!within).then(|| violation(name, format!("`{value}` violates {name} `{lex}`")))
     };
     use std::cmp::Ordering::*;
     if let Some(l) = &facets.min_inclusive {

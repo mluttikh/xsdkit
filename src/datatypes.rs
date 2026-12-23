@@ -14,7 +14,10 @@ use std::borrow::Cow;
 use std::fmt;
 
 /// The `whiteSpace` facet, which normalises the lexical form before parsing.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+///
+/// Ordered by how much it normalises, which is the direction a restriction
+/// may go.
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum WhiteSpace {
     /// Leave the lexical form exactly as written.
@@ -146,6 +149,7 @@ pub enum Facet {
 /// `Facet` carries a value and so cannot be compared or tabulated; the rules
 /// about *which* facets a datatype admits are about the kind alone.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum FacetKind {
     Length,
@@ -275,6 +279,9 @@ pub struct FacetSet {
     pub min_scale: Option<i32>,
     pub max_scale: Option<i32>,
     pub assertions: Vec<String>,
+    /// The facets declared `fixed="true"`, whose values a type derived from
+    /// this one may repeat but not change.
+    pub fixed: Vec<FacetKind>,
 }
 
 impl FacetSet {

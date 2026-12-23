@@ -4,8 +4,8 @@
 #
 # runs                      41992
 # not scored                66
-# as XSD 1.0   valid accepted 11311/11324   invalid rejected 9067/9082
-# as XSD 1.1   valid accepted 11866/11906   invalid rejected 9528/9680
+# as XSD 1.0   valid accepted 11312/11324   invalid rejected 9067/9082
+# as XSD 1.1   valid accepted 11867/11906   invalid rejected 9532/9680
 #
 # Re-bless with XSDKIT_BLESS=1; see tests/w3c_suite.rs.
 
@@ -40122,20 +40122,20 @@ PDecimal/pdecimal001/pdecimal001.v1.xml@1.1	valid	accept	-
 PDecimal/pdecimal001/pdecimal001.v2.xml@1.1	valid	accept	-
 PDecimal/pdecimal002/pdecimal002.n1.xml@1.1	invalid	reject	XSD2004
 PDecimal/pdecimal002/pdecimal002.n2.xml@1.1	invalid	reject	XSD2004
-PDecimal/pdecimal002/pdecimal002.n3.xml@1.1	invalid	accept	-
+PDecimal/pdecimal002/pdecimal002.n3.xml@1.1	invalid	reject	XSD2004
 PDecimal/pdecimal002/pdecimal002.v1.xml@1.1	valid	accept	-
-PDecimal/pdecimal003/pdecimal003.n1.xml@1.1	invalid	accept	-
+PDecimal/pdecimal003/pdecimal003.n1.xml@1.1	invalid	reject	XSD2004
 PDecimal/pdecimal003/pdecimal003.n2.xml@1.1	invalid	reject	XSD2004
 PDecimal/pdecimal003/pdecimal003.n3.xml@1.1	invalid	reject	XSD2004
 PDecimal/pdecimal003/pdecimal003.n4.xml@1.1	invalid	reject	XSD2004
 PDecimal/pdecimal003/pdecimal003.v1.xml@1.1	valid	accept	-
 PDecimal/pdecimal004/pdecimal004.n1.xml@1.1	invalid	reject	XSD2004
 PDecimal/pdecimal004/pdecimal004.n2.xml@1.1	invalid	reject	XSD2004
-PDecimal/pdecimal004/pdecimal004.n3.xml@1.1	invalid	accept	-
+PDecimal/pdecimal004/pdecimal004.n3.xml@1.1	invalid	reject	XSD2004
 PDecimal/pdecimal004/pdecimal004.v1.xml@1.1	valid	accept	-
 PDecimal/pdecimal005/pdecimal005.n1.xml@1.1	invalid	reject	XSD2004
 PDecimal/pdecimal005/pdecimal005.n2.xml@1.1	invalid	reject	XSD2004
-PDecimal/pdecimal005/pdecimal005.n3.xml@1.1	invalid	accept	-
+PDecimal/pdecimal005/pdecimal005.n3.xml@1.1	invalid	reject	XSD2004
 PDecimal/pdecimal005/pdecimal005.v1.xml@1.1	valid	accept	-
 PDecimal/pdecimal006/pdecimal006.n1.xml@1.1	invalid	reject	XSD2004
 PDecimal/pdecimal006/pdecimal006.n2.xml@1.1	invalid	reject	XSD2004
@@ -40666,8 +40666,8 @@ Simple/simple022/simple022.n01.xml@1.0	invalid	reject	XSD2004
 Simple/simple022/simple022.n01.xml@1.1	invalid	reject	XSD2004
 Simple/simple022/simple022.v01.xml@1.0	valid	accept	-
 Simple/simple022/simple022.v01.xml@1.1	valid	accept	-
-Simple/simple022/simple022.v02.xml@1.0	valid	reject	XSD2004
-Simple/simple022/simple022.v02.xml@1.1	valid	reject	XSD2004
+Simple/simple022/simple022.v02.xml@1.0	valid	accept	-
+Simple/simple022/simple022.v02.xml@1.1	valid	accept	-
 Simple/simple022/simple022.v03.xml@1.0	valid	accept	-
 Simple/simple022/simple022.v03.xml@1.1	valid	accept	-
 Simple/simple040/simple040.n01.xml@1.0	invalid	reject	XSD2004
