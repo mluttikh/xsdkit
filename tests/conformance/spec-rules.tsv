@@ -105,7 +105,7 @@ structures	cos-nonambig	Schema Component Constraint	Unique Particle Attribution	
 structures	cos-ns-subset	Schema Component Constraint	Wildcard Subset	yes	src/restriction.rs	Any:Any NSSubset	-
 structures	cos-particle-extend	Schema Component Constraint	Particle Valid (Extension)	partial	src/restriction.rs	a definition used by Derivation Valid (Extension), which is itself unimplemented	-
 structures	cos-seq-range	Schema Component Constraint	Effective Total Range (all and sequence)	yes	src/restriction.rs	the effective total range, as the helper Particle Emptiable and the occurrence rules need	-
-structures	cos-st-derived-ok	Schema Component Constraint	Type Derivation OK (Simple)	partial	src/derivation.rs	the final clause	-
+structures	cos-st-derived-ok	Schema Component Constraint	Type Derivation OK (Simple)	partial	src/derivation.rs	the final clause; standing in for a union by one of its members is chooses_member in src/validate.rs	-
 structures	cos-st-restricts	Schema Component Constraint	Derivation Valid (Restriction, Simple)	partial	src/facets.rs	the facet clauses; the variety and base clauses only where the loader can see them	-
 structures	cos-valid-default	Schema Component Constraint	Element Default Valid (Immediate)	yes	src/declarations.rs	an element's default or fixed against its own type	-
 structures	cos-valid-simple-default	Schema Component Constraint	Simple Default Valid	yes	src/declarations.rs	an attribute's default or fixed against its own type	-
@@ -171,7 +171,7 @@ structures	cvc-particle	Validation Rule	Element Sequence Locally Valid (Particle
 structures	cvc-resolve-instance	Validation Rule	QName resolution (Instance)	yes	src/instance.rs	QName and NOTATION values against the instance's namespace stack	-
 structures	cvc-simple-type	Validation Rule	String Valid	yes	src/validate.rs	a value against a declared simple type, facets composed up the chain	-
 structures	cvc-type	Validation Rule	Element Locally Valid (Type)	yes	src/instance.rs	abstract types, and the simple-type path into String Valid	-
-structures	cvc-wildcard	Validation Rule	Item Valid (Wildcard)	yes	src/instance.rs	processContents strict, lax and skip	-
+structures	cvc-wildcard	Validation Rule	Item Valid (Wildcard)	yes	src/instance.rs	processContents strict, lax and skip; an xsi:type satisfies strict	-
 structures	cvc-wildcard-name	Validation Rule	Wildcard allows Expanded Name	yes	src/content.rs	wildcard_admits, including notQName	-
 structures	cvc-wildcard-namespace	Validation Rule	Wildcard allows Namespace Name	yes	src/content.rs	NamespaceConstraint::admits_uri, for names the schema never interned	-
 structures	cvc-xpath	Validation Rule	XPath Evaluation	no	-	no XPath engine; needed by assertions and CTA	-

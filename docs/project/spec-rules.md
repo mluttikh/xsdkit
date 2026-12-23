@@ -83,7 +83,7 @@ enforced by a check nobody has ever seen fire.
 | [Substitution Group OK (Transitive)](https://www.w3.org/TR/xmlschema11-1/#cos-equiv-derived-ok-rec) | partial | `src/compile.rs` — the closure honours abstract heads; the type-derivation and disallowed-substitutions clauses are not checked |  |
 | [Type Alternative Properties Correct](https://www.w3.org/TR/xmlschema11-1/#ta-props-correct) | **no** | conditional type assignment is stored and never evaluated; needs XPath Valid |  |
 | [Type Derivation OK (Complex)](https://www.w3.org/TR/xmlschema11-1/#cos-ct-derived-ok) | partial | `src/derivation.rs` — the final clause; used by xsi:type in src/instance.rs |  |
-| [Type Derivation OK (Simple)](https://www.w3.org/TR/xmlschema11-1/#cos-st-derived-ok) | partial | `src/derivation.rs` — the final clause |  |
+| [Type Derivation OK (Simple)](https://www.w3.org/TR/xmlschema11-1/#cos-st-derived-ok) | partial | `src/derivation.rs` — the final clause; standing in for a union by one of its members is chooses_member in src/validate.rs |  |
 | [Unique Particle Attribution](https://www.w3.org/TR/xmlschema11-1/#cos-nonambig) | yes | `src/content.rs` — automaton determinism for sequence and choice, and pairwise member overlap for xs:all, which has counters rather than an automaton; a model widened past the position budget reports a warning rather than an error, which only ever over-reports | ✓ |
 | [Wildcard Properties Correct](https://www.w3.org/TR/xmlschema11-1/#w-props-correct) | partial | `src/load.rs` — namespace beside notNamespace is rejected; the disallowed-names clause is not checked |  |
 | [Wildcard Subset](https://www.w3.org/TR/xmlschema11-1/#cos-ns-subset) | yes | `src/restriction.rs` — Any:Any NSSubset |  |
@@ -126,7 +126,7 @@ enforced by a check nobody has ever seen fire.
 | [Element Sequence Locally Valid (Particle)](https://www.w3.org/TR/xmlschema11-1/#cvc-particle) | yes | `src/content.rs` — one step of the automaton |  |
 | [Element Sequence Valid](https://www.w3.org/TR/xmlschema11-1/#cvc-model-group) | yes | `src/content.rs` — sequence, choice and all |  |
 | [Identity-constraint Satisfied](https://www.w3.org/TR/xmlschema11-1/#cvc-identity-constraint) | yes | `src/identity.rs` — xs:key, xs:keyref and xs:unique, matched against the open-element stack |  |
-| [Item Valid (Wildcard)](https://www.w3.org/TR/xmlschema11-1/#cvc-wildcard) | yes | `src/instance.rs` — processContents strict, lax and skip |  |
+| [Item Valid (Wildcard)](https://www.w3.org/TR/xmlschema11-1/#cvc-wildcard) | yes | `src/instance.rs` — processContents strict, lax and skip; an xsi:type satisfies strict |  |
 | [QName resolution (Instance)](https://www.w3.org/TR/xmlschema11-1/#cvc-resolve-instance) | yes | `src/instance.rs` — QName and NOTATION values against the instance's namespace stack |  |
 | [Schema-Validity Assessment (Attribute)](https://www.w3.org/TR/xmlschema11-1/#cvc-assess-attr) | yes | `src/instance.rs` — assessment of an attribute |  |
 | [Schema-Validity Assessment (Element)](https://www.w3.org/TR/xmlschema11-1/#cvc-assess-elt) | yes | `src/instance.rs` — strict, lax and skip assessment of an element |  |

@@ -4,8 +4,8 @@
 #
 # runs                      41992
 # not scored                66
-# as XSD 1.0   valid accepted 11312/11324   invalid rejected 9068/9082
-# as XSD 1.1   valid accepted 11873/11906   invalid rejected 9538/9680
+# as XSD 1.0   valid accepted 11316/11324   invalid rejected 9068/9082
+# as XSD 1.1   valid accepted 11878/11906   invalid rejected 9538/9680
 #
 # Re-bless with XSDKIT_BLESS=1; see tests/w3c_suite.rs.
 
@@ -580,8 +580,8 @@ CType/psubstitutions00104m/pSubstitutions00104m2_n.xml@1.0	invalid	reject	XSD200
 CType/psubstitutions00104m/pSubstitutions00104m2_n.xml@1.1	invalid	reject	XSD2008
 CType/psubstitutions00104m/pSubstitutions00104m2_p.xml@1.0	valid	accept	-
 CType/psubstitutions00104m/pSubstitutions00104m2_p.xml@1.1	valid	accept	-
-CType/targetns00101m/targetNS00101m1_n.xml@1.0	invalid	reject	XSD2001+XSD2008
-CType/targetns00101m/targetNS00101m1_n.xml@1.1	invalid	reject	XSD2001+XSD2008
+CType/targetns00101m/targetNS00101m1_n.xml@1.0	invalid	reject	XSD2001
+CType/targetns00101m/targetNS00101m1_n.xml@1.1	invalid	reject	XSD2001
 CType/targetns00101m/targetNS00101m1_p.xml@1.0	valid	reject	XSD2001
 CType/targetns00101m/targetNS00101m1_p.xml@1.1	valid	reject	XSD2001
 Complex/complex003/complex003.n1.xml@1.1	invalid	reject	XSD2004
@@ -1035,8 +1035,8 @@ ElemDecl/typedef00501m1/typeDef00501m1_p.xml@1.0	valid	accept	-
 ElemDecl/typedef00501m1/typeDef00501m1_p.xml@1.1	valid	accept	-
 ElemDecl/typedef00502m1/typeDef00502m1_p.xml@1.0	valid	accept	-
 ElemDecl/typedef00502m1/typeDef00502m1_p.xml@1.1	valid	accept	-
-ElemDecl/typedef00601m/typeDef00601m1_p.xml@1.0	valid	reject	XSD2008
-ElemDecl/typedef00601m/typeDef00601m1_p.xml@1.1	valid	reject	XSD2008
+ElemDecl/typedef00601m/typeDef00601m1_p.xml@1.0	valid	accept	-
+ElemDecl/typedef00601m/typeDef00601m1_p.xml@1.1	valid	accept	-
 ElemDecl/typedef00701m/typeDef00701m1_n.xml@1.0	invalid	reject	XSD2004
 ElemDecl/typedef00701m/typeDef00701m1_n.xml@1.1	invalid	reject	XSD2004
 ElemDecl/typedef00701m/typeDef00701m1_p.xml@1.0	valid	accept	-
@@ -40598,10 +40598,10 @@ SType/st_targetns00101m/ST_targetNS00101m1_n.xml@1.0	invalid	reject	XSD2001
 SType/st_targetns00101m/ST_targetNS00101m1_n.xml@1.1	invalid	reject	XSD2001
 SType/st_targetns00101m/ST_targetNS00101m1_p.xml@1.0	valid	reject	XSD2001
 SType/st_targetns00101m/ST_targetNS00101m1_p.xml@1.1	valid	reject	XSD2001
-SType/st_targetns00101m/ST_targetNS00101m2_n.xml@1.0	invalid	reject	XSD2001+XSD2008
-SType/st_targetns00101m/ST_targetNS00101m2_n.xml@1.1	invalid	reject	XSD2001+XSD2008
-SType/st_targetns00101m/ST_targetNS00101m2_p.xml@1.0	valid	reject	XSD2001+XSD2008
-SType/st_targetns00101m/ST_targetNS00101m2_p.xml@1.1	valid	reject	XSD2001+XSD2008
+SType/st_targetns00101m/ST_targetNS00101m2_n.xml@1.0	invalid	reject	XSD2001
+SType/st_targetns00101m/ST_targetNS00101m2_n.xml@1.1	invalid	reject	XSD2001
+SType/st_targetns00101m/ST_targetNS00101m2_p.xml@1.0	valid	reject	XSD2001
+SType/st_targetns00101m/ST_targetNS00101m2_p.xml@1.1	valid	reject	XSD2001
 SType/st_targetns00201m/ST_targetNS00201m1_p.xml@1.0	valid	reject	XSD2001
 SType/st_targetns00201m/ST_targetNS00201m1_p.xml@1.1	valid	reject	XSD2001
 SType/st_variety00101m1/ST_variety00101m1_n.xml@1.0	invalid	reject	XSD2004
@@ -40650,8 +40650,8 @@ Simple/simple012/simple012.n02.xml@1.0	invalid	reject	XSD2004
 Simple/simple012/simple012.n02.xml@1.1	invalid	reject	XSD2004
 Simple/simple012/simple012.v01.xml@1.0	valid	accept	-
 Simple/simple012/simple012.v01.xml@1.1	valid	accept	-
-Simple/simple012/simple012.v02.xml@1.0	valid	reject	XSD2008
-Simple/simple012/simple012.v02.xml@1.1	valid	reject	XSD2008
+Simple/simple012/simple012.v02.xml@1.0	valid	accept	-
+Simple/simple012/simple012.v02.xml@1.1	valid	accept	-
 Simple/simple013/simple013.n01.xml@1.0	invalid	reject	XSD2004
 Simple/simple013/simple013.n01.xml@1.1	invalid	reject	XSD2004
 Simple/simple013/simple013.n02.xml@1.0	invalid	reject	XSD2004
@@ -40660,8 +40660,8 @@ Simple/simple013/simple013.v01.xml@1.0	valid	accept	-
 Simple/simple013/simple013.v01.xml@1.1	valid	accept	-
 Simple/simple016/simple016.n01.xml@1.0	invalid	reject	XSD2008
 Simple/simple016/simple016.n01.xml@1.1	invalid	reject	XSD2008
-Simple/simple016/simple016.v01.xml@1.0	valid	reject	XSD2008
-Simple/simple016/simple016.v01.xml@1.1	valid	reject	XSD2008
+Simple/simple016/simple016.v01.xml@1.0	valid	accept	-
+Simple/simple016/simple016.v01.xml@1.1	valid	accept	-
 Simple/simple022/simple022.n01.xml@1.0	invalid	reject	XSD2004
 Simple/simple022/simple022.n01.xml@1.1	invalid	reject	XSD2004
 Simple/simple022/simple022.v01.xml@1.0	valid	accept	-
@@ -42014,17 +42014,17 @@ union/s3_16_2ii01/s3_16_2ii01.xml@1.1	invalid	reject	XSD2004
 union/s3_16_2ii02/s3_16_2ii02.xml@1.1	invalid	reject	XSD2004
 union/s3_16_2ii03/s3_16_2ii03.xml@1.1	invalid	reject	XSD2004
 union/s3_16_2ii04/s3_16_2ii04.xml@1.1	invalid	reject	XSD2004
-union/s3_16_2ii05/s3_16_2ii05.xml@1.1	invalid	reject	XSD2008
+union/s3_16_2ii05/s3_16_2ii05.xml@1.1	invalid	reject	XSD2004
 union/s3_16_2ii06/s3_16_2ii06.xml@1.1	invalid	reject	XSD2004
-union/s3_16_2ii07/s3_16_2ii07.xml@1.1	invalid	reject	XSD2004+XSD2008
+union/s3_16_2ii07/s3_16_2ii07.xml@1.1	invalid	reject	XSD2004
 union/s3_16_2v01/s3_16_2v01.xml@1.1	valid	accept	-
 union/s3_16_2v02/s3_16_2v02.xml@1.1	valid	accept	-
 union/s3_16_2v03/s3_16_2v03.xml@1.1	valid	accept	-
 union/s3_16_2v04/s3_16_2v04.xml@1.1	valid	accept	-
-union/s3_16_2v05/s3_16_2v05.xml@1.1	valid	reject	XSD2008
+union/s3_16_2v05/s3_16_2v05.xml@1.1	valid	accept	-
 union/s3_16_2v06/s3_16_2v06.xml@1.1	valid	accept	-
-union/s3_16_2v07/s3_16_2v07.xml@1.0	valid	reject	XSD2008
-union/s3_16_2v07/s3_16_2v07.xml@1.1	valid	reject	XSD2008
+union/s3_16_2v07/s3_16_2v07.xml@1.0	valid	accept	-
+union/s3_16_2v07/s3_16_2v07.xml@1.1	valid	accept	-
 unsignedIntegers/d3_4_21ii01/d3_4_21ii01.xml@1.1	invalid	reject	XSD2004
 unsignedIntegers/d3_4_21v01/d3_4_21v01.xml@1.1	valid	accept	-
 unsignedIntegers/d3_4_22ii01/d3_4_22ii01.xml@1.1	invalid	reject	XSD2004

@@ -27,11 +27,12 @@
 //! paragraph had outlived them.
 
 use crate::content::ContentMatcher;
+use crate::datatypes::WhiteSpace;
 use crate::diagnostics::{DiagCode, Diagnostic, Diagnostics, Span};
 use crate::identity::{Inherited, KeyTable};
 use crate::model::*;
 use crate::names::{PsviName, QName, XSI};
-use crate::validate::{ValueValidator, nearest_builtin, union_members};
+use crate::validate::{ValueValidator, chooses_member, nearest_builtin, union_members};
 use crate::values::{Namespaces, Value};
 use fxhash::{FxHashMap, FxHashSet};
 use quick_xml::NsReader;
@@ -1073,7 +1074,8 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                 }
             }
         } else {
-            self.match_in_parent(qname, ns.as_deref(), local, &shown, line)
+            let typed = xsi_type(&attrs).is_some();
+            self.match_in_parent(qname, ns.as_deref(), local, &shown, typed, line)
         };
 
         // No declaration and not skipped is an element a `lax` wildcard
@@ -1099,8 +1101,13 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             .map(|d| self.v.schemas[d].type_id)
             .unwrap_or_else(|| self.v.schemas.builtin(crate::datatypes::Builtin::AnyType));
 
-        let (type_id, type_from_instance) =
-            self.resolve_xsi_type(&attrs, declaration, declared_type, line);
+        // Nothing inside a `skip` wildcard is assessed, and `xsi:type` there
+        // may name a type this schema has never heard of.
+        let (type_id, type_from_instance) = if skipped {
+            (declared_type, false)
+        } else {
+            self.resolve_xsi_type(&attrs, declaration, declared_type, line)
+        };
 
         // An abstract type is a placeholder for its derivations; nothing is
         // ever validated against it directly, whether it was declared or
@@ -1258,12 +1265,17 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
     /// find, which is assessed as `xs:anyType`; `(_, true)` is one nothing
     /// inside of is assessed — a `skip` wildcard, or an error already
     /// reported.
+    ///
+    /// `typed` is whether the element carries `xsi:type`. A `strict` wildcard
+    /// asks for a declaration *or* that, so such an element is assessed
+    /// against the type it names.
     fn match_in_parent(
         &mut self,
         qname: Option<QName>,
         ns_uri: Option<&str>,
         local: &str,
         shown: &str,
+        typed: bool,
         line: u32,
     ) -> (Option<ElementId>, bool) {
         let parent = self.stack.last_mut().expect("called with a parent");
@@ -1286,11 +1298,12 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                 // to find. `strict` says that is an error, `skip` looks no
                 // further, and `lax` assesses the element as `xs:anyType`.
                 return match matcher.matched_wildcard() {
+                    Some(ProcessContents::Strict) if typed => (None, false),
                     Some(ProcessContents::Strict) => {
                         self.error(
                             DiagCode::ElementNotDeclared,
                             line,
-                            format!("`{shown}` is admitted by a `strict` wildcard, which requires a global element declaration"),
+                            format!("`{shown}` is admitted by a `strict` wildcard, which requires a global element declaration or an `xsi:type`"),
                         );
                         (None, true)
                     }
@@ -1354,11 +1367,12 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                     (ProcessContents::Skip, _) => (None, true),
                     (_, Some(id)) => (Some(id), false),
                     (ProcessContents::Lax, None) => (None, false),
+                    (ProcessContents::Strict, None) if typed => (None, false),
                     (ProcessContents::Strict, None) => {
                         self.error(
                             DiagCode::ElementNotDeclared,
                             line,
-                            format!("`{shown}` is admitted by a `strict` wildcard, which requires a global element declaration"),
+                            format!("`{shown}` is admitted by a `strict` wildcard, which requires a global element declaration or an `xsi:type`"),
                         );
                         (None, true)
                     }
@@ -1385,18 +1399,17 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
         declared: TypeId,
         line: u32,
     ) -> (TypeId, bool) {
-        let Some(attr) = attrs
-            .iter()
-            .find(|a| a.namespace.as_deref() == Some(XSI) && a.local == "type")
-        else {
+        let Some(attr) = xsi_type(attrs) else {
             return (declared, false);
         };
 
         // The value is a QName, so its prefix binds in the document — on any
-        // open element, not just this one.
-        let (prefix, local) = match attr.value.split_once(':') {
+        // open element, not just this one — and the space around it is not
+        // part of it.
+        let name = WhiteSpace::Collapse.normalize(&attr.value);
+        let (prefix, local) = match name.split_once(':') {
             Some((p, l)) => (Some(p), l),
-            None => (None, attr.value.as_str()),
+            None => (None, name.as_ref()),
         };
         let uri = Scopes(&self.namespaces).resolve(prefix).map(str::to_owned);
         if let Some(p) = prefix.filter(|_| uri.is_none()) {
@@ -1420,7 +1433,9 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             );
             return (declared, false);
         };
-        if !self.v.schemas.derives_from(chosen, declared) {
+        // A member of a union stands in for it without deriving from it.
+        let member = |blocked| chooses_member(self.v.schemas, chosen, declared, blocked);
+        if !self.v.schemas.derives_from(chosen, declared) && !member(DerivationSet::default()) {
             let want = self.show(q);
             self.error(
                 DiagCode::InvalidXsiType,
@@ -1446,6 +1461,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             .v
             .schemas
             .derives_from_unblocked(chosen, declared, blocked)
+            && !chooses_member(self.v.schemas, chosen, declared, blocked)
         {
             let want = self.show(q);
             self.error(
@@ -1881,6 +1897,13 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             }
         }
     }
+}
+
+/// The `xsi:type` an element carries.
+fn xsi_type(attrs: &[RawAttr]) -> Option<&RawAttr> {
+    attrs
+        .iter()
+        .find(|a| a.namespace.as_deref() == Some(XSI) && a.local == "type")
 }
 
 /// Reads an element's attributes with their prefixes resolved.

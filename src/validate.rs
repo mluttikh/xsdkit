@@ -23,7 +23,7 @@
 //! what type the value *has*, not merely whether it is valid.
 
 use crate::datatypes::{Builtin, FacetSet, Variety, WhiteSpace};
-use crate::model::{Schemas, TypeDefinition, TypeId};
+use crate::model::{DerivationSet, Schemas, TypeDefinition, TypeId};
 use crate::regex::{PatternError, PatternStep, Patterns, StepError};
 use crate::values::{self, FacetViolation, Value, ValueError};
 use fxhash::FxHashSet;
@@ -678,10 +678,25 @@ pub(crate) fn effective_variety(
 /// A worklist rather than recursion, and each type once rather than once per
 /// path to it: unions nest as deep as a schema likes, share members, and under
 /// `Conformance::Lax` may contain themselves.
+///
+/// A type that restricts a union has the union's members.
 pub(crate) fn union_members(schemas: &Schemas, union: TypeId) -> Vec<TypeId> {
+    members_through(schemas, union, |_| true)
+}
+
+/// [`union_members`], looking only inside the unions `through` allows.
+fn members_through(
+    schemas: &Schemas,
+    union: TypeId,
+    through: impl Fn(TypeId) -> bool,
+) -> Vec<TypeId> {
     let members = |id: TypeId| {
-        let types = schemas[id].as_simple().map(|s| &s.member_types[..]);
-        types.unwrap_or_default().iter().rev().copied()
+        let types = if through(id) {
+            effective_variety(schemas, id).2
+        } else {
+            Vec::new()
+        };
+        types.into_iter().rev()
     };
     let mut out = Vec::new();
     let mut seen = FxHashSet::default();
@@ -693,6 +708,28 @@ pub(crate) fn union_members(schemas: &Schemas, union: TypeId) -> Vec<TypeId> {
         }
     }
     out
+}
+
+/// Whether `chosen` may stand where the union `declared` does, because it is
+/// one of the members or derives from one: named by `xsi:type` in a document,
+/// or declared by a restriction of a content model.
+///
+/// *Type Derivation OK (Simple)* clause 2.2.4, whose step counts as a
+/// restriction. No union on the way may have facets, since choosing the member
+/// would step around them. XSD 1.1 says so outright; 1.0 does not, and the W3C
+/// suite expects it of both.
+pub(crate) fn chooses_member(
+    schemas: &Schemas,
+    chosen: TypeId,
+    declared: TypeId,
+    blocked: DerivationSet,
+) -> bool {
+    !blocked.restriction
+        && members_through(schemas, declared, |union| {
+            effective_facets(schemas, union) == FacetSet::new()
+        })
+        .into_iter()
+        .any(|m| schemas.derives_from_unblocked(chosen, m, blocked))
 }
 
 /// The nearest ancestor that *is* a built-in.
