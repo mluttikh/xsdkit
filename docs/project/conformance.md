@@ -16,8 +16,8 @@ scored, because the working group marked its own expectation for them
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
 | valid schemas accepted | **99.8%** (4,562 / 4,573) | **99.8%** (5,238 / 5,248) |
-| invalid schemas rejected | **78.7%** (174 / 221) | **70.8%** (332 / 469) |
-| overall correct | **98.8%** (4,736 / 4,794) | **97.4%** (5,570 / 5,717) |
+| invalid schemas rejected | **78.7%** (174 / 221) | **73.8%** (346 / 469) |
+| overall correct | **98.8%** (4,736 / 4,794) | **97.7%** (5,584 / 5,717) |
 
 The two columns are reported apart because a single percentage across them
 would be an average of two different languages, true of neither.
@@ -40,8 +40,8 @@ to you, or certifying a schema before publishing it — use Xerces or Saxon. If
 you need to read a schema that already works, which is the overwhelmingly
 common case, this is built for exactly that.
 
-The invalid schemas still accepted are 49 as 1.0 and 141 as 1.1, and the
-difference is entirely 1.1 features. As 1.0 they cluster as `Simple` (12),
+The invalid schemas still accepted are 47 as 1.0 and 123 as 1.1, and the
+difference is entirely 1.1 features. As 1.0 they cluster as `Simple` (10),
 `suntest` (7), `ElemDecl` (6), `Complex` (6), `MGroup` (4); as 1.1 the same
 sets plus `All` (17), `Wild` (11), `CTA` (11), `Open` (8) and
 `TypeAlternativeTests` (6). The `All` cluster is worth reading as separate
@@ -78,30 +78,28 @@ and two are `queried`.
 
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
-| valid documents accepted | **99.9%** (11,311 / 11,324) | **99.7%** (11,866 / 11,906) |
-| invalid documents rejected | **99.8%** (9,066 / 9,082) | **98.4%** (9,527 / 9,680) |
-| overall correct | **99.9%** (20,377 / 20,406) | **99.1%** (21,393 / 21,586) |
+| valid documents accepted | **99.9%** (11,317 / 11,324) | **99.8%** (11,879 / 11,906) |
+| invalid documents rejected | **99.9%** (9,070 / 9,082) | **98.6%** (9,540 / 9,680) |
+| overall correct | **99.9%** (20,387 / 20,406) | **99.2%** (21,419 / 21,586) |
 
 Here the rows are much closer, because validating a document against a model
 you already built is the part that is finished.
 
-The false alarms are 13 as 1.0 and 40 as 1.1, and they are not that many
+The false alarms are 7 as 1.0 and 27 as 1.1, and they are not that many
 separate bugs. Grouped by the diagnostics we wrongly emit — counted from
 `tests/conformance/instance-cases.tsv`, which records the codes for every run,
 so this table is read off the gate rather than assembled by hand:
 
 | Diagnostics | as 1.0 | as 1.1 | Cause |
 |---|---|---|---|
-| `XSD2002`+`XSD2003` unexpected element, then incomplete content | — | 15 | Features this version does not claim in full — `openContent` 6, `xs:all` 5, assertions and conditional type assignment 2 each |
-| `XSD2008` bad `xsi:type` | 5 | 6 | Scattered; one reports `XSD2001` too |
-| `XSD2001` element not declared | 5 | 5 | Scattered |
+| `XSD2002`+`XSD2003` unexpected element, then incomplete content | — | 9 | Features this version does not claim in full — `xs:all` 5, assertions and conditional type assignment 2 each |
+| `XSD2001` element not declared | 6 | 6 | Scattered |
 | `XSD2006` missing required attribute | — | 5 | Scattered |
-| `XSD2005` attribute not allowed | — | 4 | Scattered |
-| `XSD2004` invalid value | 3 | 2 | Scattered |
+| `XSD2005` attribute not allowed | — | 4 | Scattered; one reports `XSD2002` and `XSD2003` too |
 | `XSD2011` duplicate `xs:ID` | — | 3 | Two are the deliberate disagreement below |
 
 As 1.1, the largest group is features this version does not claim in full. As
-1.0, the 13 are scattered.
+1.0, the 7 are scattered.
 
 Two of the false *alarms* are a deliberate disagreement. `saxonData/Id`'s
 `id003.v01` and `id004.v01` put the same `xs:ID` value on two sibling elements
@@ -111,17 +109,17 @@ to a value satisfies both, so this follows the specification and reports the
 duplicate. Both are 1.1-only groups, which is why that row is empty in the 1.0
 column.
 
-The false *acceptances* — invalid documents we pass — are 16 as 1.0 and 153
+The false *acceptances* — invalid documents we pass — are 12 as 1.0 and 140
 as 1.1, and by test set they are mostly the two features this version stores
 and never evaluates. XSD 1.1 **assertions** are 67 of them (`Assert` 43,
 `assertion` 24) and **conditional type assignment** 24 (`CTA` 19,
 `TypeAlternativeTests` 5), both waiting on an XPath 2.0 subset. Without
 conditional type assignment, an element whose type comes only from
 `xs:alternative` is an `xs:anyType`, which accepts any content. After those
-come `vc:` conditional inclusion (13) and open content (11), which are
+come `vc:` conditional inclusion (13) and open content (7), which are
 implemented and whose remaining misses have not been examined.
 
-Identity constraints are enforced; three `xs:key`/`xs:unique` documents are
+Identity constraints are enforced; one `xs:unique` document is
 still accepted in each version, and six `xs:ID` cases in 1.1.
 
 ## Which rules, rather than how many cases
