@@ -3059,6 +3059,60 @@ fn xsi_type_may_name_a_member_of_a_union() {
     invalid(&s, &doc("few", "xs:int", "4"), DiagCode::InvalidXsiType);
 }
 
+/// XML has one line ending. A value used to depend on the machine its document
+/// was saved on.
+#[test]
+fn line_endings_are_one_line_feed() {
+    let s = schema(
+        r#"<xs:element name="r"><xs:simpleType><xs:restriction base="xs:string">
+             <xs:enumeration value="a&#10;b"/></xs:restriction></xs:simpleType></xs:element>"#,
+    );
+    for text in ["a\nb", "a\r\nb", "a\rb", "<![CDATA[a\r\nb]]>", "a&#10;b"] {
+        valid(&s, &format!(r#"<r xmlns="urn:example">{text}</r>"#));
+    }
+    // Two line endings, and a carriage return somebody asked for.
+    for text in ["a\n\rb", "a&#13;&#10;b", "a&#13;b"] {
+        let xml = format!(r#"<r xmlns="urn:example">{text}</r>"#);
+        invalid(&s, &xml, DiagCode::InvalidValue);
+    }
+}
+
+#[test]
+fn every_line_ending_counts_as_a_line() {
+    let s = report_schema();
+    for eol in ["\n", "\r\n", "\r"] {
+        let xml = ["<!-- one -->", "<!-- two -->", "<nope/>"].join(eol);
+        let d = check(&s, &xml);
+        let line = d
+            .errors()
+            .next()
+            .and_then(|e| e.spans.first())
+            .map(|s| s.line);
+        assert_eq!(line, Some(3), "{eol:?}");
+    }
+}
+
+/// `fixed` was only looked at where there was a simple type to compare in.
+#[test]
+fn mixed_content_may_be_fixed() {
+    let s = schema(
+        r#"<xs:element name="r" fixed="abc"><xs:complexType mixed="true"><xs:sequence>
+             <xs:element name="e" minOccurs="0"/>
+           </xs:sequence></xs:complexType></xs:element>
+           <xs:element name="d" default="abc"><xs:complexType mixed="true"><xs:sequence>
+             <xs:element name="e" minOccurs="0"/>
+           </xs:sequence></xs:complexType></xs:element>"#,
+    );
+    valid(&s, r#"<r xmlns="urn:example">abc</r>"#);
+    valid(&s, r#"<r xmlns="urn:example"/>"#);
+    for content in ["abd", " abc", "abc<e/>", "<e/>"] {
+        let xml = format!(r#"<r xmlns="urn:example">{content}</r>"#);
+        invalid(&s, &xml, DiagCode::InvalidValue);
+    }
+    // A default asks nothing of what is there.
+    valid(&s, r#"<d xmlns="urn:example">zz<e/></d>"#);
+}
+
 /// Restricting a list or a union took its values out of the ID/IDREF check.
 #[test]
 fn identifiers_in_a_restricted_list_or_union_are_checked() {
