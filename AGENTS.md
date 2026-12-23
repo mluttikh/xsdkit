@@ -606,7 +606,7 @@ over both would be an average of two different languages:
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
 | valid schemas accepted | **99.8%** (4,562/4,573) | **99.8%** (5,238/5,248) |
-| invalid schemas rejected | **78.7%** (174/221) | **70.8%** (332/469) |
+| invalid schemas rejected | **78.7%** (174/221) | **73.8%** (346/469) |
 
 The single figure this replaced was 66.5%, and the difference is not a change
 in the code: it was an average over a mix of 1.0 and 1.1 runs, which is a
@@ -670,10 +670,10 @@ splits the same way:
 
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
-| valid documents accepted | **99.9%** (11,311/11,324) | **99.7%** (11,866/11,906) |
-| invalid documents rejected | **99.8%** (9,066/9,082) | **98.4%** (9,527/9,680) |
+| valid documents accepted | **99.9%** (11,317/11,324) | **99.8%** (11,879/11,906) |
+| invalid documents rejected | **99.9%** (9,070/9,082) | **98.6%** (9,540/9,680) |
 
-13 false alarms under 1.0 against 40 under 1.1, which is the same story: the
+7 false alarms under 1.0 against 27 under 1.1, which is the same story: the
 1.1-only sets are the features that are not there yet.
 
 It used to be `#[ignore]`d on the strength of a 4.5-minute figure that
