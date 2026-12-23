@@ -406,6 +406,11 @@ cannot express this.
   is `chooses_member` in `validate.rs`, for `xsi:type` and for restricting a
   content model alike. XSD 1.0 does not state the exception and the W3C suite
   expects it there too, or choosing the member would step around the facets.
+- **A restricted list or union is still one.** `SimpleType::variety` says
+  `Atomic` for it, since a type stores only what it declares. Ask
+  `effective_variety`, or `ValueValidator::item_type` and `members`; asking
+  the type itself took the values of a restricted `xs:IDREF` list out of the
+  ID/IDREF check.
 - **Redeclaring a built-in is not a duplicate-global error.** The
   schema-for-schemas declares all 50; ours win so `Schemas::builtin` stays a
   stable handle.

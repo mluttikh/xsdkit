@@ -629,11 +629,11 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
         // Whatever each *token* is validated against: a list's item type, or
         // the type itself. A list of unions resolves its members item by
         // item, so the question has to be asked at that granularity.
-        let item = item_type(self.v.schemas, ty);
+        let item = self.v.values.item_type(ty);
         let kind = match self.id_roles.get(&item) {
             Some(k) => *k,
             None => {
-                let k = id_kind(self.v.schemas, item);
+                let k = id_kind(&self.v.values, item);
                 self.id_roles.insert(item, k);
                 k
             }
@@ -683,25 +683,29 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
     }
 
     /// The role one token plays, found the way the validator found its
-    /// member: in declaration order, first one that validates.
-    fn union_member_role(&self, ty: TypeId, lexical: &str) -> Option<IdRole> {
-        let members = self.v.schemas[ty].as_simple()?.member_types.clone();
-        for m in members {
-            if self
-                .v
-                .values
-                .validate_with(m, lexical, &Scopes(&self.namespaces))
-                .is_ok()
-            {
-                return match id_kind(self.v.schemas, item_type(self.v.schemas, m)) {
-                    Some(IdKind::Defines) => Some(IdRole::Defines),
-                    Some(IdKind::References) => Some(IdRole::References),
-                    Some(IdKind::Entity) => Some(IdRole::Entity),
-                    _ => None,
-                };
+    /// member: in declaration order, first one that validates, and inside that
+    /// one if it is a union too.
+    fn union_member_role(&self, union: TypeId, lexical: &str) -> Option<IdRole> {
+        let values = &self.v.values;
+        let mut asked = vec![union];
+        loop {
+            let within = *asked.last()?;
+            let accepts = |m: &TypeId| {
+                values
+                    .validate_with(*m, lexical, &Scopes(&self.namespaces))
+                    .is_ok()
+            };
+            let member = values.members(within)?.iter().copied().find(accepts)?;
+            let member = values.item_type(member);
+            match id_kind(values, member)? {
+                IdKind::Defines => return Some(IdRole::Defines),
+                IdKind::References => return Some(IdRole::References),
+                IdKind::Entity => return Some(IdRole::Entity),
+                // `Conformance::Lax` keeps a union that contains itself.
+                IdKind::PerValue if asked.contains(&member) => return None,
+                IdKind::PerValue => asked.push(member),
             }
         }
-        None
     }
 
     /// How to refer to a type in a message. An anonymous type has no name
@@ -2078,34 +2082,25 @@ fn predefined_entity(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The type each whitespace-separated token is validated against.
-///
-/// One step only: a list's items are atomic or union, never lists again.
-fn item_type(schemas: &Schemas, ty: TypeId) -> TypeId {
-    match schemas[ty].as_simple() {
-        Some(t) if t.variety == crate::datatypes::Variety::List => t.item_type.unwrap_or(ty),
-        _ => ty,
-    }
-}
-
 /// Whether values of this type can be document-scope identifiers.
 ///
 /// A union cannot be answered from the type alone — which member matched
 /// decides — so it defers to the value.
-fn id_kind(schemas: &Schemas, ty: TypeId) -> Option<IdKind> {
-    let is_union = |t: TypeId| {
-        schemas[t]
-            .as_simple()
-            .is_some_and(|s| s.variety == crate::datatypes::Variety::Union)
-    };
-    if is_union(ty) {
-        // Only worth asking per value if some member could be one.
-        return union_members(schemas, ty)
+fn id_kind(values: &ValueValidator<'_>, ty: TypeId) -> Option<IdKind> {
+    if values.members(ty).is_some() {
+        // Only worth asking per value if some member could be one. A list
+        // among them counts by its items, and is not looked into further than
+        // that: its item type may be a union as well, which is among these.
+        return union_members(values.schemas(), ty)
             .into_iter()
-            .any(|m| !is_union(m) && id_kind(schemas, m).is_some())
+            .flat_map(|m| {
+                let item = values.item_type(m);
+                std::iter::once(item).chain(union_members(values.schemas(), item))
+            })
+            .any(|m| values.members(m).is_none() && id_kind(values, m).is_some())
             .then_some(IdKind::PerValue);
     }
-    match nearest_builtin(schemas, ty) {
+    match nearest_builtin(values.schemas(), ty) {
         Some(crate::datatypes::Builtin::Id) => Some(IdKind::Defines),
         Some(crate::datatypes::Builtin::IdRef | crate::datatypes::Builtin::IdRefs) => {
             Some(IdKind::References)

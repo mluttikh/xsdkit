@@ -3059,6 +3059,44 @@ fn xsi_type_may_name_a_member_of_a_union() {
     invalid(&s, &doc("few", "xs:int", "4"), DiagCode::InvalidXsiType);
 }
 
+/// Restricting a list or a union took its values out of the ID/IDREF check.
+#[test]
+fn identifiers_in_a_restricted_list_or_union_are_checked() {
+    let s = schema(
+        r#"<xs:simpleType name="Refs"><xs:list itemType="xs:IDREF"/></xs:simpleType>
+           <xs:simpleType name="Two"><xs:restriction base="tns:Refs">
+             <xs:maxLength value="2"/></xs:restriction></xs:simpleType>
+           <xs:simpleType name="Deep"><xs:restriction base="tns:Two"/></xs:simpleType>
+           <xs:simpleType name="IntOrRef"><xs:union memberTypes="xs:int xs:IDREF"/></xs:simpleType>
+           <xs:simpleType name="Some"><xs:restriction base="tns:IntOrRef">
+             <xs:pattern value=".*"/></xs:restriction></xs:simpleType>
+           <xs:simpleType name="Nested"><xs:union memberTypes="xs:gYear tns:Some"/></xs:simpleType>
+           <xs:simpleType name="OrList"><xs:union memberTypes="xs:int tns:Two"/></xs:simpleType>
+           <xs:element name="r"><xs:complexType>
+             <xs:sequence><xs:element name="i"><xs:complexType>
+               <xs:attribute name="id" type="xs:ID"/></xs:complexType></xs:element></xs:sequence>
+             <xs:attribute name="refs" type="xs:IDREFS"/>
+             <xs:attribute name="two" type="tns:Two"/>
+             <xs:attribute name="deep" type="tns:Deep"/>
+             <xs:attribute name="some" type="tns:Some"/>
+             <xs:attribute name="nested" type="tns:Nested"/>
+             <xs:attribute name="orlist" type="tns:OrList"/>
+           </xs:complexType></xs:element>"#,
+    );
+    for name in ["refs", "two", "deep", "some", "nested", "orlist"] {
+        let doc = |v| format!(r#"<r xmlns="urn:example" {name}="{v}"><i id="a"/></r>"#);
+        valid(&s, &doc("a"));
+        invalid(&s, &doc("zz"), DiagCode::UnresolvedIdRef);
+    }
+    // An integer is no reference, whichever type it comes through.
+    for name in ["some", "nested", "orlist"] {
+        valid(
+            &s,
+            &format!(r#"<r xmlns="urn:example" {name}="7"><i id="a"/></r>"#),
+        );
+    }
+}
+
 /// `simpleContent` restricted by an inline type *and* facets kept only the
 /// inline type.
 #[test]
