@@ -341,13 +341,10 @@ fn recurse_lax(schemas: &Schemas, rs: &[&Particle], bs: &[&Particle]) -> Verdict
 /// Ordinary derivation, plus the rule that is easy to miss: a member of a
 /// union is validly derived from that union. `sub-chap` need not restrict
 /// `chap` if `chap` is a union that lists it — the values it admits are a
-/// subset by construction.
+/// subset by construction, unless the union has facets of its own.
 fn type_derivation_ok(schemas: &Schemas, derived: TypeId, base: TypeId) -> bool {
-    let from = |b: TypeId| derived == b || schemas.derives_from(derived, b);
-    from(base)
-        || crate::validate::union_members(schemas, base)
-            .into_iter()
-            .any(from)
+    schemas.derives_from(derived, base)
+        || crate::validate::chooses_member(schemas, derived, base, Default::default())
 }
 
 /// Whether an element named `name` may substitute for the declaration `head`.

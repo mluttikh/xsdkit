@@ -2977,6 +2977,88 @@ fn form_overrides_the_documents_default_in_both_directions() {
     }
 }
 
+const XSI_XS: &str = r#"xmlns="urn:example" xmlns:t="urn:example"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance""#;
+
+fn wildcard(process: &str) -> Schemas {
+    schema(&format!(
+        r#"<xs:element name="r"><xs:complexType><xs:sequence>
+             <xs:any processContents="{process}"/>
+           </xs:sequence></xs:complexType></xs:element>"#
+    ))
+}
+
+/// Nothing inside `skip` is assessed, and the type may be one this schema has
+/// never heard of.
+#[test]
+fn xsi_type_under_a_skip_wildcard_is_not_looked_at() {
+    let s = wildcard("skip");
+    valid(&s, &format!(r#"<r {XSI_XS}><z xsi:type="nope"/></r>"#));
+    valid(
+        &s,
+        &format!(r#"<r {XSI_XS}><z><y xsi:type="xs:int">q</y></z></r>"#),
+    );
+}
+
+/// `strict` asks for a declaration or an `xsi:type`.
+#[test]
+fn xsi_type_satisfies_a_strict_wildcard() {
+    let s = wildcard("strict");
+    // A local name the schema has never seen, and one it has: the two are
+    // matched along different paths.
+    for name in ["z", "int"] {
+        let doc =
+            |attr: &str, text: &str| format!("<r {XSI_XS}><{name} {attr}>{text}</{name}></r>");
+        valid(&s, &doc(r#"xsi:type="xs:int""#, "4"));
+        invalid(
+            &s,
+            &doc(r#"xsi:type="xs:int""#, "q"),
+            DiagCode::InvalidValue,
+        );
+        invalid(
+            &s,
+            &doc(r#"xsi:type="nope""#, "4"),
+            DiagCode::InvalidXsiType,
+        );
+        invalid(&s, &doc("", "4"), DiagCode::ElementNotDeclared);
+    }
+}
+
+#[test]
+fn xsi_type_may_name_a_member_of_a_union() {
+    let s = schema(
+        r#"<xs:simpleType name="U"><xs:union memberTypes="xs:int tns:Dates"/></xs:simpleType>
+           <xs:simpleType name="Dates"><xs:union memberTypes="xs:date xs:gYear"/></xs:simpleType>
+           <xs:simpleType name="Few"><xs:restriction base="tns:U">
+             <xs:enumeration value="1"/></xs:restriction></xs:simpleType>
+           <xs:simpleType name="Same"><xs:restriction base="tns:U"/></xs:simpleType>
+           <xs:element name="r" type="tns:U"/>
+           <xs:element name="few" type="tns:Few"/>
+           <xs:element name="same" type="tns:Same"/>
+           <xs:element name="blocked" type="tns:U" block="restriction"/>"#,
+    );
+    let doc = |name: &str, ty: &str, text: &str| {
+        format!(r#"<{name} {XSI_XS} xsi:type="{ty}">{text}</{name}>"#)
+    };
+    valid(&s, &doc("r", "xs:int", "4"));
+    valid(&s, &doc("r", "xs:byte", "4"));
+    valid(&s, &doc("r", "xs:date", "2020-01-01"));
+    valid(&s, &doc("same", "xs:int", "4"));
+    // Space around the name is not part of it.
+    valid(&s, &doc("r", " xs:int\n", "4"));
+    // Chosen, it is the type that counts.
+    invalid(
+        &s,
+        &doc("r", "xs:int", "2020-01-01"),
+        DiagCode::InvalidValue,
+    );
+    invalid(&s, &doc("r", "xs:string", "4"), DiagCode::InvalidXsiType);
+    invalid(&s, &doc("blocked", "xs:int", "4"), DiagCode::InvalidXsiType);
+    // Not a way around the facets of the union.
+    invalid(&s, &doc("few", "xs:int", "4"), DiagCode::InvalidXsiType);
+}
+
 /// `simpleContent` restricted by an inline type *and* facets kept only the
 /// inline type.
 #[test]

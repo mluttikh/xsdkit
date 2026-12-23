@@ -402,6 +402,10 @@ cannot express this.
   declared one — `block="extension"` stops a restriction of an extension of
   that type, not just a direct extension. An abstract type cannot be the type
   in force at all, whether declared or chosen.
+- **A union's member stands in for it, unless the union has facets.** The rule
+  is `chooses_member` in `validate.rs`, for `xsi:type` and for restricting a
+  content model alike. XSD 1.0 does not state the exception and the W3C suite
+  expects it there too, or choosing the member would step around the facets.
 - **Redeclaring a built-in is not a duplicate-global error.** The
   schema-for-schemas declares all 50; ours win so `Schemas::builtin` stays a
   stable handle.
