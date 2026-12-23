@@ -2976,3 +2976,217 @@ fn form_overrides_the_documents_default_in_both_directions() {
         );
     }
 }
+
+const XSI_XS: &str = r#"xmlns="urn:example" xmlns:t="urn:example"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance""#;
+
+fn wildcard(process: &str) -> Schemas {
+    schema(&format!(
+        r#"<xs:element name="r"><xs:complexType><xs:sequence>
+             <xs:any processContents="{process}"/>
+           </xs:sequence></xs:complexType></xs:element>"#
+    ))
+}
+
+/// Nothing inside `skip` is assessed, and the type may be one this schema has
+/// never heard of.
+#[test]
+fn xsi_type_under_a_skip_wildcard_is_not_looked_at() {
+    let s = wildcard("skip");
+    valid(&s, &format!(r#"<r {XSI_XS}><z xsi:type="nope"/></r>"#));
+    valid(
+        &s,
+        &format!(r#"<r {XSI_XS}><z><y xsi:type="xs:int">q</y></z></r>"#),
+    );
+}
+
+/// `strict` asks for a declaration or an `xsi:type`.
+#[test]
+fn xsi_type_satisfies_a_strict_wildcard() {
+    let s = wildcard("strict");
+    // A local name the schema has never seen, and one it has: the two are
+    // matched along different paths.
+    for name in ["z", "int"] {
+        let doc =
+            |attr: &str, text: &str| format!("<r {XSI_XS}><{name} {attr}>{text}</{name}></r>");
+        valid(&s, &doc(r#"xsi:type="xs:int""#, "4"));
+        invalid(
+            &s,
+            &doc(r#"xsi:type="xs:int""#, "q"),
+            DiagCode::InvalidValue,
+        );
+        invalid(
+            &s,
+            &doc(r#"xsi:type="nope""#, "4"),
+            DiagCode::InvalidXsiType,
+        );
+        invalid(&s, &doc("", "4"), DiagCode::ElementNotDeclared);
+    }
+}
+
+#[test]
+fn xsi_type_may_name_a_member_of_a_union() {
+    let s = schema(
+        r#"<xs:simpleType name="U"><xs:union memberTypes="xs:int tns:Dates"/></xs:simpleType>
+           <xs:simpleType name="Dates"><xs:union memberTypes="xs:date xs:gYear"/></xs:simpleType>
+           <xs:simpleType name="Few"><xs:restriction base="tns:U">
+             <xs:enumeration value="1"/></xs:restriction></xs:simpleType>
+           <xs:simpleType name="Same"><xs:restriction base="tns:U"/></xs:simpleType>
+           <xs:element name="r" type="tns:U"/>
+           <xs:element name="few" type="tns:Few"/>
+           <xs:element name="same" type="tns:Same"/>
+           <xs:element name="blocked" type="tns:U" block="restriction"/>"#,
+    );
+    let doc = |name: &str, ty: &str, text: &str| {
+        format!(r#"<{name} {XSI_XS} xsi:type="{ty}">{text}</{name}>"#)
+    };
+    valid(&s, &doc("r", "xs:int", "4"));
+    valid(&s, &doc("r", "xs:byte", "4"));
+    valid(&s, &doc("r", "xs:date", "2020-01-01"));
+    valid(&s, &doc("same", "xs:int", "4"));
+    // Space around the name is not part of it.
+    valid(&s, &doc("r", " xs:int\n", "4"));
+    // Chosen, it is the type that counts.
+    invalid(
+        &s,
+        &doc("r", "xs:int", "2020-01-01"),
+        DiagCode::InvalidValue,
+    );
+    invalid(&s, &doc("r", "xs:string", "4"), DiagCode::InvalidXsiType);
+    invalid(&s, &doc("blocked", "xs:int", "4"), DiagCode::InvalidXsiType);
+    // Not a way around the facets of the union.
+    invalid(&s, &doc("few", "xs:int", "4"), DiagCode::InvalidXsiType);
+}
+
+/// XML has one line ending. A value used to depend on the machine its document
+/// was saved on.
+#[test]
+fn line_endings_are_one_line_feed() {
+    let s = schema(
+        r#"<xs:element name="r"><xs:simpleType><xs:restriction base="xs:string">
+             <xs:enumeration value="a&#10;b"/></xs:restriction></xs:simpleType></xs:element>"#,
+    );
+    for text in ["a\nb", "a\r\nb", "a\rb", "<![CDATA[a\r\nb]]>", "a&#10;b"] {
+        valid(&s, &format!(r#"<r xmlns="urn:example">{text}</r>"#));
+    }
+    // Two line endings, and a carriage return somebody asked for.
+    for text in ["a\n\rb", "a&#13;&#10;b", "a&#13;b"] {
+        let xml = format!(r#"<r xmlns="urn:example">{text}</r>"#);
+        invalid(&s, &xml, DiagCode::InvalidValue);
+    }
+}
+
+#[test]
+fn every_line_ending_counts_as_a_line() {
+    let s = report_schema();
+    for eol in ["\n", "\r\n", "\r"] {
+        let xml = ["<!-- one -->", "<!-- two -->", "<nope/>"].join(eol);
+        let d = check(&s, &xml);
+        let line = d
+            .errors()
+            .next()
+            .and_then(|e| e.spans.first())
+            .map(|s| s.line);
+        assert_eq!(line, Some(3), "{eol:?}");
+    }
+}
+
+/// `fixed` was only looked at where there was a simple type to compare in.
+#[test]
+fn mixed_content_may_be_fixed() {
+    let s = schema(
+        r#"<xs:element name="r" fixed="abc"><xs:complexType mixed="true"><xs:sequence>
+             <xs:element name="e" minOccurs="0"/>
+           </xs:sequence></xs:complexType></xs:element>
+           <xs:element name="d" default="abc"><xs:complexType mixed="true"><xs:sequence>
+             <xs:element name="e" minOccurs="0"/>
+           </xs:sequence></xs:complexType></xs:element>"#,
+    );
+    valid(&s, r#"<r xmlns="urn:example">abc</r>"#);
+    valid(&s, r#"<r xmlns="urn:example"/>"#);
+    for content in ["abd", " abc", "abc<e/>", "<e/>"] {
+        let xml = format!(r#"<r xmlns="urn:example">{content}</r>"#);
+        invalid(&s, &xml, DiagCode::InvalidValue);
+    }
+    // A default asks nothing of what is there.
+    valid(&s, r#"<d xmlns="urn:example">zz<e/></d>"#);
+}
+
+/// Restricting a list or a union took its values out of the ID/IDREF check.
+#[test]
+fn identifiers_in_a_restricted_list_or_union_are_checked() {
+    let s = schema(
+        r#"<xs:simpleType name="Refs"><xs:list itemType="xs:IDREF"/></xs:simpleType>
+           <xs:simpleType name="Two"><xs:restriction base="tns:Refs">
+             <xs:maxLength value="2"/></xs:restriction></xs:simpleType>
+           <xs:simpleType name="Deep"><xs:restriction base="tns:Two"/></xs:simpleType>
+           <xs:simpleType name="IntOrRef"><xs:union memberTypes="xs:int xs:IDREF"/></xs:simpleType>
+           <xs:simpleType name="Some"><xs:restriction base="tns:IntOrRef">
+             <xs:pattern value=".*"/></xs:restriction></xs:simpleType>
+           <xs:simpleType name="Nested"><xs:union memberTypes="xs:gYear tns:Some"/></xs:simpleType>
+           <xs:simpleType name="OrList"><xs:union memberTypes="xs:int tns:Two"/></xs:simpleType>
+           <xs:element name="r"><xs:complexType>
+             <xs:sequence><xs:element name="i"><xs:complexType>
+               <xs:attribute name="id" type="xs:ID"/></xs:complexType></xs:element></xs:sequence>
+             <xs:attribute name="refs" type="xs:IDREFS"/>
+             <xs:attribute name="two" type="tns:Two"/>
+             <xs:attribute name="deep" type="tns:Deep"/>
+             <xs:attribute name="some" type="tns:Some"/>
+             <xs:attribute name="nested" type="tns:Nested"/>
+             <xs:attribute name="orlist" type="tns:OrList"/>
+           </xs:complexType></xs:element>"#,
+    );
+    for name in ["refs", "two", "deep", "some", "nested", "orlist"] {
+        let doc = |v| format!(r#"<r xmlns="urn:example" {name}="{v}"><i id="a"/></r>"#);
+        valid(&s, &doc("a"));
+        invalid(&s, &doc("zz"), DiagCode::UnresolvedIdRef);
+    }
+    // An integer is no reference, whichever type it comes through.
+    for name in ["some", "nested", "orlist"] {
+        valid(
+            &s,
+            &format!(r#"<r xmlns="urn:example" {name}="7"><i id="a"/></r>"#),
+        );
+    }
+}
+
+/// `simpleContent` restricted by an inline type *and* facets kept only the
+/// inline type.
+#[test]
+fn facets_beside_an_inline_simple_type_are_enforced() {
+    let s = schema(
+        r#"<xs:complexType name="Int"><xs:simpleContent>
+             <xs:extension base="xs:int"/></xs:simpleContent></xs:complexType>
+           <xs:element name="r"><xs:complexType><xs:simpleContent>
+             <xs:restriction base="tns:Int">
+               <xs:simpleType><xs:restriction base="xs:int">
+                 <xs:minInclusive value="0"/></xs:restriction></xs:simpleType>
+               <xs:maxInclusive value="5"/>
+             </xs:restriction></xs:simpleContent></xs:complexType></xs:element>
+           <xs:complexType name="Any"><xs:simpleContent>
+             <xs:extension base="xs:anySimpleType"/></xs:simpleContent></xs:complexType>
+           <xs:element name="l"><xs:complexType><xs:simpleContent>
+             <xs:restriction base="tns:Any">
+               <xs:simpleType><xs:list itemType="xs:int"/></xs:simpleType>
+               <xs:maxLength value="2"/>
+             </xs:restriction></xs:simpleContent></xs:complexType></xs:element>"#,
+    );
+    valid(&s, r#"<r xmlns="urn:example">4</r>"#);
+    invalid(
+        &s,
+        r#"<r xmlns="urn:example">9</r>"#,
+        DiagCode::InvalidValue,
+    );
+    invalid(
+        &s,
+        r#"<r xmlns="urn:example">-1</r>"#,
+        DiagCode::InvalidValue,
+    );
+    valid(&s, r#"<l xmlns="urn:example">1 2</l>"#);
+    invalid(
+        &s,
+        r#"<l xmlns="urn:example">1 2 3</l>"#,
+        DiagCode::InvalidValue,
+    );
+}

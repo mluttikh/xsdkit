@@ -297,7 +297,7 @@ versions read as each, 10,511 runs in all:
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
 | valid schemas accepted | **99.8%** (4,562 / 4,573) | **99.8%** (5,238 / 5,248) |
-| invalid schemas rejected | **78.7%** (174 / 221) | **70.8%** (332 / 469) |
+| invalid schemas rejected | **78.7%** (174 / 221) | **73.8%** (346 / 469) |
 
 The gap is the honest description of what this is. `xsdkit` reads real
 schemas well; it enforces some of the specification's *validity constraints*
@@ -311,8 +311,8 @@ documents:
 
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
-| valid documents accepted | **99.9%** (11,311 / 11,324) | **99.7%** (11,866 / 11,906) |
-| invalid documents rejected | **99.8%** (9,066 / 9,082) | **98.4%** (9,527 / 9,680) |
+| valid documents accepted | **99.9%** (11,317 / 11,324) | **99.8%** (11,879 / 11,906) |
+| invalid documents rejected | **99.9%** (9,070 / 9,082) | **98.6%** (9,540 / 9,680) |
 
 ```bash
 scripts/fetch-w3c-suite.sh /tmp/xsdtests     # the commit the baselines describe

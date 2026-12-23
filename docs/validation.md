@@ -237,7 +237,8 @@ when a default means something different from an explicit value.
 - Default and fixed values, for attributes and for elements with simple
   content — an empty element takes the value its declaration supplies, and
   `from_schema` on the event says the schema wrote it rather than the
-  document. An element with *mixed* content does not take one yet.
+  document. An element with *mixed* content does not take one yet, though what
+  it does contain is held to a `fixed` value.
 - Character and entity references, resolved into the value: `caf&#233;` is
   `café`, not `caf`.
 - Encoding detection — hand `validate` the raw `bytes` rather than decoding
@@ -255,16 +256,18 @@ it is the only part those datatypes need.
 over the restricted XPath subset they take — an optional `.//`, child steps,
 and an attribute as a field's last step. Keys compare in the value space, so
 `07:00:00Z` and `02:00:00-05:00` are one key. A `keyref` sees the keys its own
-element and its descendants hold, whichever is declared first. Nodes under a `skip` wildcard,
-which are never assessed, are not selected.
+element and its descendants hold, whichever is declared first. A field has to
+select one node: every alternative of its path is tried, and finding two is an
+error. Nodes under a `skip` wildcard, which are never assessed, are not
+selected.
 
 Not yet: XSD 1.1 **assertions** and conditional type assignment are stored and
 not evaluated. A document that violates one of those is currently reported as
 valid.
 
-[Conformance](project/conformance.md) has the measured numbers: 99.0% of the
+[Conformance](project/conformance.md) has the measured numbers: 99.2% of the
 W3C suite's 21,671 documents are judged correctly when read as XSD 1.1, and
-99.8% when read as XSD 1.0.
+99.9% when read as XSD 1.0.
 
 ## Next
 

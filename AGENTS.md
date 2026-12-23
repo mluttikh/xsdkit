@@ -311,6 +311,17 @@ cannot express this.
   carry typed values makes `Integer(12)` and `String("12")` two keys — which
   is why they come from `AttributePsvi` rather than from a global-declaration
   lookup that a locally declared attribute would miss.
+- **A key is hashed as a `KeyValue`, not compared as a `Value`.** `KeyValue`
+  is the value reduced to what equality looks at, so it derives `Eq` and
+  `Hash` and the two cannot disagree. Comparing keys pairwise made forty
+  thousand of them take four seconds. A new `Value` variant needs an arm
+  there, and the test beside it checks every datatype against the pairwise
+  rule it replaced. The table uses the standard library's keyed hasher: the
+  keys come from the document, and one written to collide would bring the
+  scan back.
+- **A field selects one node or none.** Every alternative of its path is
+  tried, and a second node is `XSD2020`. Two alternatives naming the same node
+  are one.
 - **Identifier roles are settled per *token*, not per value.** A list's item
   type is what each whitespace-separated token validates against, and when
   that item type is a union the member is resolved for each token separately.
@@ -391,6 +402,15 @@ cannot express this.
   declared one — `block="extension"` stops a restriction of an extension of
   that type, not just a direct extension. An abstract type cannot be the type
   in force at all, whether declared or chosen.
+- **A union's member stands in for it, unless the union has facets.** The rule
+  is `chooses_member` in `validate.rs`, for `xsi:type` and for restricting a
+  content model alike. XSD 1.0 does not state the exception and the W3C suite
+  expects it there too, or choosing the member would step around the facets.
+- **A restricted list or union is still one.** `SimpleType::variety` says
+  `Atomic` for it, since a type stores only what it declares. Ask
+  `effective_variety`, or `ValueValidator::item_type` and `members`; asking
+  the type itself took the values of a restricted `xs:IDREF` list out of the
+  ID/IDREF check.
 - **Redeclaring a built-in is not a duplicate-global error.** The
   schema-for-schemas declares all 50; ours win so `Schemas::builtin` stays a
   stable handle.
@@ -586,7 +606,7 @@ over both would be an average of two different languages:
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
 | valid schemas accepted | **99.8%** (4,562/4,573) | **99.8%** (5,238/5,248) |
-| invalid schemas rejected | **78.7%** (174/221) | **70.8%** (332/469) |
+| invalid schemas rejected | **78.7%** (174/221) | **73.8%** (346/469) |
 
 The single figure this replaced was 66.5%, and the difference is not a change
 in the code: it was an average over a mix of 1.0 and 1.1 runs, which is a
@@ -650,10 +670,10 @@ splits the same way:
 
 | | XSD 1.0 | XSD 1.1 |
 |---|---|---|
-| valid documents accepted | **99.9%** (11,311/11,324) | **99.7%** (11,866/11,906) |
-| invalid documents rejected | **99.8%** (9,066/9,082) | **98.4%** (9,527/9,680) |
+| valid documents accepted | **99.9%** (11,317/11,324) | **99.8%** (11,879/11,906) |
+| invalid documents rejected | **99.9%** (9,070/9,082) | **98.6%** (9,540/9,680) |
 
-13 false alarms under 1.0 against 40 under 1.1, which is the same story: the
+7 false alarms under 1.0 against 27 under 1.1, which is the same story: the
 1.1-only sets are the features that are not there yet.
 
 It used to be `#[ignore]`d on the strength of a 4.5-minute figure that

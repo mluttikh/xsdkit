@@ -23,7 +23,7 @@
 //! what type the value *has*, not merely whether it is valid.
 
 use crate::datatypes::{Builtin, FacetSet, Variety, WhiteSpace};
-use crate::model::{Schemas, TypeDefinition, TypeId};
+use crate::model::{DerivationSet, Schemas, TypeDefinition, TypeId};
 use crate::regex::{PatternError, PatternStep, Patterns, StepError};
 use crate::values::{self, FacetViolation, Value, ValueError};
 use fxhash::FxHashSet;
@@ -191,10 +191,13 @@ impl PreparedTypes {
                 schemas[id].as_simple()?;
                 let facets = effective_facets(schemas, id);
                 let builtin = nearest_builtin(schemas, id);
-                let white_space = facets.effective_white_space(
-                    builtin.map_or(WhiteSpace::Preserve, Builtin::white_space),
-                );
                 let (variety, item, members) = effective_variety(schemas, id);
+                let white_space = facets.effective_white_space(match variety {
+                    // A list collapses, always. One a schema declares has no
+                    // built-in ancestor to say so.
+                    Variety::List => WhiteSpace::Collapse,
+                    _ => builtin.map_or(WhiteSpace::Preserve, Builtin::white_space),
+                });
                 // Root first, as `effective_facets` composes them.
                 let patterns = simple_chain(schemas, id)
                     .into_iter()
@@ -324,6 +327,7 @@ impl<'a> ValueValidator<'a> {
         ns: &dyn values::Namespaces,
     ) -> Result<Value, ValidationError> {
         self.validate_within(ty, lexical, 0, ns, &mut Tried::new())
+            .map(|(value, _)| value)
     }
 
     /// The values an enumeration on a list or union permits.
@@ -344,14 +348,15 @@ impl<'a> ValueValidator<'a> {
                     let items = lex
                         .split_whitespace()
                         .map(|tok| self.validate_within(item, tok, 1, ns, &mut Tried::new()))
+                        .map(|r| r.map(|(value, _)| value))
                         .collect::<Result<Vec<_>, _>>();
                     out.extend(items.ok().map(Value::List));
                 }
-                (Variety::Union, _) => {
-                    out.extend(p.members.iter().filter_map(|m| {
-                        self.validate_within(*m, lex, 1, ns, &mut Tried::new()).ok()
-                    }))
-                }
+                (Variety::Union, _) => out.extend(p.members.iter().filter_map(|m| {
+                    self.validate_within(*m, lex, 1, ns, &mut Tried::new())
+                        .ok()
+                        .map(|(value, _)| value)
+                })),
                 _ => return None,
             }
         }
@@ -366,6 +371,10 @@ impl<'a> ValueValidator<'a> {
     /// and a validator handed untrusted input must not blow the stack. The
     /// limit is far above any real schema: nesting lists and unions sixty-four
     /// deep is not something a person writes.
+    ///
+    /// The whitespace treatment that gave the value comes with it, for a union
+    /// to match its patterns against: a union has none of its own, and takes
+    /// that of the member the value turned out to belong to.
     fn validate_within(
         &self,
         ty: TypeId,
@@ -373,7 +382,7 @@ impl<'a> ValueValidator<'a> {
         depth: u32,
         ns: &dyn values::Namespaces,
         tried: &mut Tried,
-    ) -> Result<Value, ValidationError> {
+    ) -> Result<(Value, WhiteSpace), ValidationError> {
         if depth > 64 {
             return Err(ValidationError::CircularType);
         }
@@ -382,8 +391,8 @@ impl<'a> ValueValidator<'a> {
         };
 
         match p.variety {
-            Variety::Atomic => self.atomic(p, lexical, ns),
-            Variety::List => self.list(p, lexical, depth, ns, tried),
+            Variety::Atomic => Ok((self.atomic(p, lexical, ns)?, p.white_space)),
+            Variety::List => Ok((self.list(p, lexical, depth, ns, tried)?, p.white_space)),
             Variety::Union => self.union(p, lexical, depth, ns, tried),
         }
     }
@@ -441,6 +450,7 @@ impl<'a> ValueValidator<'a> {
                 } else {
                     self.validate_within(item, tok, depth + 1, ns, &mut Tried::new())
                 }
+                .map(|(value, _)| value)
             })
             .collect::<Result<Vec<_>, _>>()?;
         let value = Value::List(items);
@@ -473,7 +483,7 @@ impl<'a> ValueValidator<'a> {
         depth: u32,
         ns: &dyn values::Namespaces,
         tried: &mut Tried,
-    ) -> Result<Value, ValidationError> {
+    ) -> Result<(Value, WhiteSpace), ValidationError> {
         // Declaration order decides which member the value belongs to, not
         // just whether it is valid at all.
         for &member in &p.members {
@@ -485,7 +495,9 @@ impl<'a> ValueValidator<'a> {
             if nests {
                 tried.push(member);
             }
-            if let Ok(v) = self.validate_within(member, lexical, depth + 1, ns, tried) {
+            if let Ok((v, white_space)) =
+                self.validate_within(member, lexical, depth + 1, ns, tried)
+            {
                 // It took the text, so it may again: only this union's own
                 // facets, below, can still refuse the value.
                 if nests {
@@ -493,7 +505,7 @@ impl<'a> ValueValidator<'a> {
                 }
                 // The union's own facets still apply on top of the member's.
                 if !p.patterns.is_empty() {
-                    let normalized = p.white_space.normalize(lexical);
+                    let normalized = white_space.normalize(lexical);
                     values::check_patterns(normalized.as_ref(), &p.patterns)
                         .map_err(ValidationError::Facet)?;
                 }
@@ -508,7 +520,7 @@ impl<'a> ValueValidator<'a> {
                         }));
                     }
                 }
-                return Ok(v);
+                return Ok((v, white_space));
             }
         }
         Err(ValidationError::NoUnionMember {
@@ -529,6 +541,20 @@ impl<'a> ValueValidator<'a> {
             .iter()
             .copied()
             .find(|m| self.validate(*m, lexical).is_ok())
+    }
+
+    /// The type each whitespace-separated token of a value is checked against:
+    /// a list's item type, or the type itself.
+    pub(crate) fn item_type(&self, ty: TypeId) -> TypeId {
+        let prepared = self.prepared.types.get(ty.index()).and_then(Option::as_ref);
+        prepared.and_then(|p| p.item).unwrap_or(ty)
+    }
+
+    /// The member types of a union, in declaration order; `None` for a type
+    /// that is not one.
+    pub(crate) fn members(&self, ty: TypeId) -> Option<&'a [TypeId]> {
+        let p = self.prepared.types.get(ty.index())?.as_ref()?;
+        (p.variety == Variety::Union).then_some(&p.members[..])
     }
 
     fn variety(&self, ty: TypeId) -> Option<Variety> {
@@ -619,6 +645,11 @@ fn compose(base: &FacetSet, step: &FacetSet) -> FacetSet {
         out.max_inclusive = None;
     }
     out.assertions.extend(step.assertions.iter().cloned());
+    for kind in &step.fixed {
+        if !out.fixed.contains(kind) {
+            out.fixed.push(*kind);
+        }
+    }
     out
 }
 
@@ -673,10 +704,25 @@ pub(crate) fn effective_variety(
 /// A worklist rather than recursion, and each type once rather than once per
 /// path to it: unions nest as deep as a schema likes, share members, and under
 /// `Conformance::Lax` may contain themselves.
+///
+/// A type that restricts a union has the union's members.
 pub(crate) fn union_members(schemas: &Schemas, union: TypeId) -> Vec<TypeId> {
+    members_through(schemas, union, |_| true)
+}
+
+/// [`union_members`], looking only inside the unions `through` allows.
+fn members_through(
+    schemas: &Schemas,
+    union: TypeId,
+    through: impl Fn(TypeId) -> bool,
+) -> Vec<TypeId> {
     let members = |id: TypeId| {
-        let types = schemas[id].as_simple().map(|s| &s.member_types[..]);
-        types.unwrap_or_default().iter().rev().copied()
+        let types = if through(id) {
+            effective_variety(schemas, id).2
+        } else {
+            Vec::new()
+        };
+        types.into_iter().rev()
     };
     let mut out = Vec::new();
     let mut seen = FxHashSet::default();
@@ -688,6 +734,28 @@ pub(crate) fn union_members(schemas: &Schemas, union: TypeId) -> Vec<TypeId> {
         }
     }
     out
+}
+
+/// Whether `chosen` may stand where the union `declared` does, because it is
+/// one of the members or derives from one: named by `xsi:type` in a document,
+/// or declared by a restriction of a content model.
+///
+/// *Type Derivation OK (Simple)* clause 2.2.4, whose step counts as a
+/// restriction. No union on the way may have facets, since choosing the member
+/// would step around them. XSD 1.1 says so outright; 1.0 does not, and the W3C
+/// suite expects it of both.
+pub(crate) fn chooses_member(
+    schemas: &Schemas,
+    chosen: TypeId,
+    declared: TypeId,
+    blocked: DerivationSet,
+) -> bool {
+    !blocked.restriction
+        && members_through(schemas, declared, |union| {
+            effective_facets(schemas, union) == FacetSet::new()
+        })
+        .into_iter()
+        .any(|m| schemas.derives_from_unblocked(chosen, m, blocked))
 }
 
 /// The nearest ancestor that *is* a built-in.

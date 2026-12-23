@@ -27,10 +27,12 @@
 //! paragraph had outlived them.
 
 use crate::content::ContentMatcher;
+use crate::datatypes::WhiteSpace;
 use crate::diagnostics::{DiagCode, Diagnostic, Diagnostics, Span};
+use crate::identity::{Inherited, KeyTable};
 use crate::model::*;
 use crate::names::{PsviName, QName, XSI};
-use crate::validate::{ValueValidator, nearest_builtin, union_members};
+use crate::validate::{ValueValidator, chooses_member, nearest_builtin, union_members};
 use crate::values::{Namespaces, Value};
 use fxhash::{FxHashMap, FxHashSet};
 use quick_xml::NsReader;
@@ -38,6 +40,7 @@ use quick_xml::escape::EscapeError;
 use quick_xml::events::Event;
 use quick_xml::events::attributes::AttrError;
 use quick_xml::name::ResolveResult;
+use std::borrow::Cow;
 use std::ops::ControlFlow;
 
 /// How deeply elements may nest in an instance document.
@@ -298,7 +301,7 @@ struct Run<'a, 'b, S: FnMut(PsviEvent) -> ControlFlow<()>> {
     scopes: Vec<crate::identity::Scope>,
     /// Key tables the children of the open elements have finished, outermost
     /// first, held for a `keyref` further out.
-    inherited: Vec<crate::identity::Inherited>,
+    inherited: Vec<Inherited>,
     targets: Vec<crate::identity::Target>,
     /// Whether a type plays an identifier role, keyed by type — answering it
     /// walks a base chain, and most attributes are not identifiers.
@@ -409,7 +412,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             self.scopes.push(crate::identity::Scope {
                 constraint: idc,
                 depth: self.path.len(),
-                keys: Vec::new(),
+                keys: Default::default(),
                 refs: Vec::new(),
             });
         }
@@ -424,7 +427,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
     /// declaration to look the type up in, and guessing `xs:string` there
     /// makes an `Integer(12)` element field and a `String("12")` attribute
     /// field two different keys.
-    fn fill_attribute_fields(&mut self, attributes: &[AttributePsvi]) {
+    fn fill_attribute_fields(&mut self, attributes: &[AttributePsvi], line: u32) {
         for t in 0..self.targets.len() {
             let depth = self.targets[t].depth;
             if depth > self.path.len() {
@@ -433,22 +436,42 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             let idc = self.scopes[self.targets[t].scope].constraint;
             let rel: Vec<QName> = self.path[depth..].to_vec();
             for f in 0..self.v.schemas[idc].field_paths.len() {
-                if self.targets[t].fields[f].is_some() {
+                // Every attribute any alternative of the path names, each once
+                // however many of them name it.
+                let wanted = self.v.schemas[idc].field_paths[f].attributes(&rel);
+                if wanted.is_empty() {
                     continue;
                 }
-                let Some(want) = self.v.schemas[idc].field_paths[f].attribute_for(&rel) else {
-                    continue;
-                };
                 for a in attributes {
-                    if want.is_none_or(|w| a.name.qname() == Some(w)) {
-                        if let Some(v) = &a.value {
-                            self.targets[t].fields[f] = Some(v.clone());
+                    let Some(name) = a.name.qname() else { continue };
+                    if let Some(v) = &a.value {
+                        if wanted.iter().any(|w| w.matches(name)) {
+                            self.fill_field(t, f, v, line);
                         }
-                        break;
                     }
                 }
             }
         }
+    }
+
+    /// Gives a target's field the value of a node its path selected.
+    ///
+    /// A field is one node or none, by *Identity-constraint Satisfied* clause
+    /// 3. A second is an error, where keeping the first and saying nothing
+    /// compared a key the document does not have.
+    fn fill_field(&mut self, target: usize, field: usize, value: &Value, line: u32) {
+        let t = &mut self.targets[target];
+        if t.fields[field].is_none() {
+            t.fields[field] = Some(value.clone());
+            return;
+        }
+        let idc = &self.v.schemas[self.scopes[t.scope].constraint];
+        let msg = format!(
+            "field `{}` of `{}` selects more than one node here",
+            idc.fields[field],
+            self.show(idc.name)
+        );
+        self.error(DiagCode::AmbiguousKeyField, line, msg);
     }
 
     /// Fills any field of an open target that names *this* element, using the
@@ -456,7 +479,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
     ///
     /// The canonical form rather than the lexical one, so `1.0` and `1.00`
     /// are one key — value equality is what the specification compares.
-    fn fill_content_field(&mut self, value: Option<&Value>) {
+    fn fill_content_field(&mut self, value: Option<&Value>, line: u32) {
         let Some(value) = value else { return };
         for t in 0..self.targets.len() {
             let depth = self.targets[t].depth;
@@ -466,17 +489,9 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             let idc = self.scopes[self.targets[t].scope].constraint;
             let rel: Vec<QName> = self.path[depth..].to_vec();
             for f in 0..self.v.schemas[idc].field_paths.len() {
-                if self.targets[t].fields[f].is_some() {
-                    continue;
-                }
-                let paths = &self.v.schemas[idc].field_paths[f];
                 // An element field, not an attribute one.
-                if paths
-                    .0
-                    .iter()
-                    .any(|p| p.attribute.is_none() && p.matches(&rel))
-                {
-                    self.targets[t].fields[f] = Some(value.clone());
+                if self.v.schemas[idc].field_paths[f].selects(&rel) {
+                    self.fill_field(t, f, value, line);
                 }
             }
         }
@@ -491,33 +506,27 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             let idc = self.scopes[t.scope].constraint;
             let kind = self.v.schemas[idc].kind;
             let name = self.show(self.v.schemas[idc].name);
-            let complete = t.fields.iter().all(|f| f.is_some());
-            match kind {
+            let key = crate::identity::key(&t.fields);
+            match (kind, key) {
                 // `key` insists every field be present; `unique` simply has
                 // nothing to say about a node that does not have them all.
-                IdcKind::Key if !complete => {
+                (IdcKind::Key, None) => {
                     self.error(
                         DiagCode::MissingKeyField,
                         line,
                         format!("`{name}` requires every field, and one is absent here"),
                     );
                 }
-                IdcKind::Key | IdcKind::Unique if complete => {
-                    let seen = self.scopes[t.scope]
-                        .keys
-                        .iter()
-                        .any(|k| crate::identity::key_eq(k, &t.fields));
-                    if seen {
+                (IdcKind::Key | IdcKind::Unique, Some(key)) => {
+                    if !self.scopes[t.scope].keys.insert(key) {
                         self.error(
                             DiagCode::DuplicateKey,
                             line,
                             format!("`{name}` is not unique: this key has already appeared"),
                         );
-                    } else {
-                        self.scopes[t.scope].keys.push(t.fields);
                     }
                 }
-                IdcKind::KeyRef if complete => self.scopes[t.scope].refs.push((t.fields, line)),
+                (IdcKind::KeyRef, Some(_)) => self.scopes[t.scope].refs.push((t.fields, line)),
                 _ => {}
             }
         }
@@ -537,45 +546,30 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
 
         // Every table before any reference: the constraints on an element are
         // a set, so a `keyref` may be written ahead of the key it names.
-        let mut tables: Vec<(IdcId, Vec<crate::identity::Key>)> = Vec::new();
+        let mut tables: FxHashMap<IdcId, KeyTable> = FxHashMap::default();
         let mut references = Vec::new();
         for scope in closing {
             match self.v.schemas[scope.constraint].refer {
                 Some(refer) => references.push((scope.constraint, refer, scope.refs)),
-                None => tables.push((scope.constraint, scope.keys)),
+                None => {
+                    tables.insert(scope.constraint, scope.keys);
+                }
             }
         }
         for t in inherited {
-            let at = match tables.iter().position(|(idc, _)| *idc == t.constraint) {
-                Some(i) => i,
-                None => {
-                    tables.push((t.constraint, Vec::new()));
-                    tables.len() - 1
-                }
-            };
-            let table = &mut tables[at].1;
-            // An element's own keys win over any its children passed up.
-            let own = table.len();
-            for k in t.keys {
-                if !k.clashes
-                    && !table[..own]
-                        .iter()
-                        .any(|o| crate::identity::key_eq(o, &k.key))
-                {
-                    table.push(k.key);
-                }
-            }
+            let own = tables.remove(&t.constraint).unwrap_or_default();
+            tables.insert(t.constraint, own.over(t.keys));
         }
 
         for (idc, refer, refs) in references {
-            let table = tables
-                .iter()
-                .find(|(idc, _)| *idc == refer)
-                .map_or(&[][..], |(_, keys)| keys);
+            let table = tables.get(&refer);
             let name = self.show(self.v.schemas[idc].name);
-            for (key, at) in refs {
-                if !table.iter().any(|k| crate::identity::key_eq(k, &key)) {
-                    let shown: Vec<String> = key.iter().flatten().map(|v| v.to_string()).collect();
+            for (fields, at) in refs {
+                let resolved = crate::identity::key(&fields)
+                    .is_some_and(|key| table.is_some_and(|t| t.resolves(&key)));
+                if !resolved {
+                    let shown: Vec<String> =
+                        fields.iter().flatten().map(|v| v.to_string()).collect();
                     self.error(
                         DiagCode::UnresolvedKeyRef,
                         at,
@@ -588,34 +582,33 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             }
         }
 
-        for (idc, keys) in tables {
-            // Only while something further out can still ask, which for most
-            // schemas is never.
-            let wanted = self
-                .scopes
-                .iter()
-                .any(|s| self.v.schemas[s.constraint].refer == Some(idc));
-            if !wanted || keys.is_empty() {
+        // A table goes further only while something further out can still ask,
+        // which for most schemas is never.
+        tables.retain(|_, keys| !keys.is_empty());
+        if tables.is_empty() {
+            return;
+        }
+        let wanted: FxHashSet<IdcId> = self
+            .scopes
+            .iter()
+            .filter_map(|s| self.v.schemas[s.constraint].refer)
+            .collect();
+        let parent = depth - 1;
+        let from = self.inherited.partition_point(|t| t.depth < parent);
+        for (constraint, keys) in tables {
+            if !wanted.contains(&constraint) {
                 continue;
             }
-            let parent = depth - 1;
-            match self
-                .inherited
+            match self.inherited[from..]
                 .iter_mut()
-                .rev()
-                .take_while(|t| t.depth == parent)
-                .find(|t| t.constraint == idc)
+                .find(|t| t.constraint == constraint)
             {
-                Some(t) => t.merge(keys),
-                None => {
-                    let mut t = crate::identity::Inherited {
-                        constraint: idc,
-                        depth: parent,
-                        keys: Vec::new(),
-                    };
-                    t.merge(keys);
-                    self.inherited.push(t);
-                }
+                Some(t) => t.keys.merge(keys),
+                None => self.inherited.push(Inherited {
+                    constraint,
+                    depth: parent,
+                    keys,
+                }),
             }
         }
     }
@@ -637,11 +630,11 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
         // Whatever each *token* is validated against: a list's item type, or
         // the type itself. A list of unions resolves its members item by
         // item, so the question has to be asked at that granularity.
-        let item = item_type(self.v.schemas, ty);
+        let item = self.v.values.item_type(ty);
         let kind = match self.id_roles.get(&item) {
             Some(k) => *k,
             None => {
-                let k = id_kind(self.v.schemas, item);
+                let k = id_kind(&self.v.values, item);
                 self.id_roles.insert(item, k);
                 k
             }
@@ -691,25 +684,29 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
     }
 
     /// The role one token plays, found the way the validator found its
-    /// member: in declaration order, first one that validates.
-    fn union_member_role(&self, ty: TypeId, lexical: &str) -> Option<IdRole> {
-        let members = self.v.schemas[ty].as_simple()?.member_types.clone();
-        for m in members {
-            if self
-                .v
-                .values
-                .validate_with(m, lexical, &Scopes(&self.namespaces))
-                .is_ok()
-            {
-                return match id_kind(self.v.schemas, item_type(self.v.schemas, m)) {
-                    Some(IdKind::Defines) => Some(IdRole::Defines),
-                    Some(IdKind::References) => Some(IdRole::References),
-                    Some(IdKind::Entity) => Some(IdRole::Entity),
-                    _ => None,
-                };
+    /// member: in declaration order, first one that validates, and inside that
+    /// one if it is a union too.
+    fn union_member_role(&self, union: TypeId, lexical: &str) -> Option<IdRole> {
+        let values = &self.v.values;
+        let mut asked = vec![union];
+        loop {
+            let within = *asked.last()?;
+            let accepts = |m: &TypeId| {
+                values
+                    .validate_with(*m, lexical, &Scopes(&self.namespaces))
+                    .is_ok()
+            };
+            let member = values.members(within)?.iter().copied().find(accepts)?;
+            let member = values.item_type(member);
+            match id_kind(values, member)? {
+                IdKind::Defines => return Some(IdRole::Defines),
+                IdKind::References => return Some(IdRole::References),
+                IdKind::Entity => return Some(IdRole::Entity),
+                // `Conformance::Lax` keeps a union that contains itself.
+                IdKind::PerValue if asked.contains(&member) => return None,
+                IdKind::PerValue => asked.push(member),
             }
         }
-        None
     }
 
     /// How to refer to a type in a message. An anonymous type has no name
@@ -816,11 +813,14 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             }
             let position = (reader.buffer_position() as usize).min(xml.len());
             if position > counted {
-                // Bytes, not chars: a UTF-8 continuation byte is never
-                // `\n`, so counting them cannot land mid-character.
-                line += xml.as_bytes()[counted..position]
-                    .iter()
-                    .filter(|b| **b == b'\n')
+                // Bytes, not chars: a UTF-8 continuation byte is never a line
+                // ending, so counting them cannot land mid-character. A `\r`
+                // ends a line unless a `\n` follows to do it.
+                let bytes = xml.as_bytes();
+                line += (counted..position)
+                    .filter(|&i| {
+                        bytes[i] == b'\n' || (bytes[i] == b'\r' && bytes.get(i + 1) != Some(&b'\n'))
+                    })
                     .count() as u32;
                 counted = position;
             }
@@ -892,7 +892,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                         }
                         Ok(text) => {
                             if let Some(f) = self.stack.last_mut() {
-                                f.text.push_str(&text);
+                                f.text.push_str(&line_endings(&text));
                             }
                         }
                         Err(e) => self.error(DiagCode::MalformedXml, line, e.to_string()),
@@ -949,7 +949,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                     }
                     if let Ok(text) = std::str::from_utf8(c.as_ref()) {
                         if let Some(f) = self.stack.last_mut() {
-                            f.text.push_str(text);
+                            f.text.push_str(&line_endings(text));
                         }
                     }
                 }
@@ -1082,7 +1082,8 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                 }
             }
         } else {
-            self.match_in_parent(qname, ns.as_deref(), local, &shown, line)
+            let typed = xsi_type(&attrs).is_some();
+            self.match_in_parent(qname, ns.as_deref(), local, &shown, typed, line)
         };
 
         // No declaration and not skipped is an element a `lax` wildcard
@@ -1108,8 +1109,13 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             .map(|d| self.v.schemas[d].type_id)
             .unwrap_or_else(|| self.v.schemas.builtin(crate::datatypes::Builtin::AnyType));
 
-        let (type_id, type_from_instance) =
-            self.resolve_xsi_type(&attrs, declaration, declared_type, line);
+        // Nothing inside a `skip` wildcard is assessed, and `xsi:type` there
+        // may name a type this schema has never heard of.
+        let (type_id, type_from_instance) = if skipped {
+            (declared_type, false)
+        } else {
+            self.resolve_xsi_type(&attrs, declaration, declared_type, line)
+        };
 
         // An abstract type is a placeholder for its derivations; nothing is
         // ever validated against it directly, whether it was declared or
@@ -1140,7 +1146,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
         };
         // Now that the attributes are typed, any field naming one can be
         // filled with a value rather than with text.
-        self.fill_attribute_fields(&attributes);
+        self.fill_attribute_fields(&attributes, line);
 
         let matcher = (!skipped)
             .then(|| self.v.schemas.match_content(type_id))
@@ -1267,12 +1273,17 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
     /// find, which is assessed as `xs:anyType`; `(_, true)` is one nothing
     /// inside of is assessed — a `skip` wildcard, or an error already
     /// reported.
+    ///
+    /// `typed` is whether the element carries `xsi:type`. A `strict` wildcard
+    /// asks for a declaration *or* that, so such an element is assessed
+    /// against the type it names.
     fn match_in_parent(
         &mut self,
         qname: Option<QName>,
         ns_uri: Option<&str>,
         local: &str,
         shown: &str,
+        typed: bool,
         line: u32,
     ) -> (Option<ElementId>, bool) {
         let parent = self.stack.last_mut().expect("called with a parent");
@@ -1295,11 +1306,12 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                 // to find. `strict` says that is an error, `skip` looks no
                 // further, and `lax` assesses the element as `xs:anyType`.
                 return match matcher.matched_wildcard() {
+                    Some(ProcessContents::Strict) if typed => (None, false),
                     Some(ProcessContents::Strict) => {
                         self.error(
                             DiagCode::ElementNotDeclared,
                             line,
-                            format!("`{shown}` is admitted by a `strict` wildcard, which requires a global element declaration"),
+                            format!("`{shown}` is admitted by a `strict` wildcard, which requires a global element declaration or an `xsi:type`"),
                         );
                         (None, true)
                     }
@@ -1363,11 +1375,12 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                     (ProcessContents::Skip, _) => (None, true),
                     (_, Some(id)) => (Some(id), false),
                     (ProcessContents::Lax, None) => (None, false),
+                    (ProcessContents::Strict, None) if typed => (None, false),
                     (ProcessContents::Strict, None) => {
                         self.error(
                             DiagCode::ElementNotDeclared,
                             line,
-                            format!("`{shown}` is admitted by a `strict` wildcard, which requires a global element declaration"),
+                            format!("`{shown}` is admitted by a `strict` wildcard, which requires a global element declaration or an `xsi:type`"),
                         );
                         (None, true)
                     }
@@ -1394,18 +1407,17 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
         declared: TypeId,
         line: u32,
     ) -> (TypeId, bool) {
-        let Some(attr) = attrs
-            .iter()
-            .find(|a| a.namespace.as_deref() == Some(XSI) && a.local == "type")
-        else {
+        let Some(attr) = xsi_type(attrs) else {
             return (declared, false);
         };
 
         // The value is a QName, so its prefix binds in the document — on any
-        // open element, not just this one.
-        let (prefix, local) = match attr.value.split_once(':') {
+        // open element, not just this one — and the space around it is not
+        // part of it.
+        let name = WhiteSpace::Collapse.normalize(&attr.value);
+        let (prefix, local) = match name.split_once(':') {
             Some((p, l)) => (Some(p), l),
-            None => (None, attr.value.as_str()),
+            None => (None, name.as_ref()),
         };
         let uri = Scopes(&self.namespaces).resolve(prefix).map(str::to_owned);
         if let Some(p) = prefix.filter(|_| uri.is_none()) {
@@ -1429,7 +1441,9 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             );
             return (declared, false);
         };
-        if !self.v.schemas.derives_from(chosen, declared) {
+        // A member of a union stands in for it without deriving from it.
+        let member = |blocked| chooses_member(self.v.schemas, chosen, declared, blocked);
+        if !self.v.schemas.derives_from(chosen, declared) && !member(DerivationSet::default()) {
             let want = self.show(q);
             self.error(
                 DiagCode::InvalidXsiType,
@@ -1455,6 +1469,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             .v
             .schemas
             .derives_from_unblocked(chosen, declared, blocked)
+            && !chooses_member(self.v.schemas, chosen, declared, blocked)
         {
             let want = self.show(q);
             self.error(
@@ -1848,7 +1863,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                 }
             }
             self.record_identifiers(target, &lexical, frame.id_scope, line);
-            self.fill_content_field(value.as_ref());
+            self.fill_content_field(value.as_ref(), line);
             self.emit(PsviEvent::Text {
                 value,
                 type_id: target,
@@ -1858,6 +1873,26 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             });
         } else {
             let mixed = self.v.schemas.content_is_mixed(ty);
+            let fixed = frame
+                .declaration
+                .and_then(|d| self.v.schemas[d].value_constraint.as_ref())
+                .filter(|c| c.is_fixed())
+                .map(|c| c.value().to_string());
+            // Mixed content fixed at a value is that text and nothing else.
+            // There is no type to compare in, so it is compared as written.
+            // An empty element takes the value, as one with a simple type does.
+            if let Some(want) = fixed.filter(|_| mixed) {
+                if frame.has_children {
+                    self.error(
+                        DiagCode::InvalidValue,
+                        line,
+                        format!("`{shown}` is fixed at `{want}`, so it cannot contain elements"),
+                    );
+                } else if !frame.text.is_empty() && frame.text != want {
+                    let msg = format!("`{shown}` is fixed at `{want}`, not `{}`", frame.text);
+                    self.error(DiagCode::InvalidValue, line, msg);
+                }
+            }
             if !mixed && !frame.text.trim().is_empty() {
                 self.error(
                     DiagCode::UnexpectedText,
@@ -1889,6 +1924,26 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                 );
             }
         }
+    }
+}
+
+/// The `xsi:type` an element carries.
+fn xsi_type(attrs: &[RawAttr]) -> Option<&RawAttr> {
+    attrs
+        .iter()
+        .find(|a| a.namespace.as_deref() == Some(XSI) && a.local == "type")
+}
+
+/// Text with its line endings as XML has them: `\r\n`, and `\r` on its own,
+/// are one `\n` before anything else looks at them. A `&#13;` is not one, and
+/// does not come through here.
+///
+/// Without this a value depended on the machine its document was saved on.
+fn line_endings(text: &str) -> Cow<'_, str> {
+    if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(text)
     }
 }
 
@@ -2064,34 +2119,25 @@ fn predefined_entity(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The type each whitespace-separated token is validated against.
-///
-/// One step only: a list's items are atomic or union, never lists again.
-fn item_type(schemas: &Schemas, ty: TypeId) -> TypeId {
-    match schemas[ty].as_simple() {
-        Some(t) if t.variety == crate::datatypes::Variety::List => t.item_type.unwrap_or(ty),
-        _ => ty,
-    }
-}
-
 /// Whether values of this type can be document-scope identifiers.
 ///
 /// A union cannot be answered from the type alone — which member matched
 /// decides — so it defers to the value.
-fn id_kind(schemas: &Schemas, ty: TypeId) -> Option<IdKind> {
-    let is_union = |t: TypeId| {
-        schemas[t]
-            .as_simple()
-            .is_some_and(|s| s.variety == crate::datatypes::Variety::Union)
-    };
-    if is_union(ty) {
-        // Only worth asking per value if some member could be one.
-        return union_members(schemas, ty)
+fn id_kind(values: &ValueValidator<'_>, ty: TypeId) -> Option<IdKind> {
+    if values.members(ty).is_some() {
+        // Only worth asking per value if some member could be one. A list
+        // among them counts by its items, and is not looked into further than
+        // that: its item type may be a union as well, which is among these.
+        return union_members(values.schemas(), ty)
             .into_iter()
-            .any(|m| !is_union(m) && id_kind(schemas, m).is_some())
+            .flat_map(|m| {
+                let item = values.item_type(m);
+                std::iter::once(item).chain(union_members(values.schemas(), item))
+            })
+            .any(|m| values.members(m).is_none() && id_kind(values, m).is_some())
             .then_some(IdKind::PerValue);
     }
-    match nearest_builtin(schemas, ty) {
+    match nearest_builtin(values.schemas(), ty) {
         Some(crate::datatypes::Builtin::Id) => Some(IdKind::Defines),
         Some(crate::datatypes::Builtin::IdRef | crate::datatypes::Builtin::IdRefs) => {
             Some(IdKind::References)
