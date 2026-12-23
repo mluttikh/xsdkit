@@ -10,10 +10,22 @@
 //! that reintroducing a per-component rescan fails a test instead of quietly
 //! making large schemas unusable.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use xsdkit::SchemaSetBuilder;
 
 const XS: &str = "http://www.w3.org/2001/XMLSchema";
+
+/// Held by each test here while it measures, so they take turns.
+///
+/// Tests in one binary run at once, and on a runner with three cores another
+/// one's work showed up in a measurement of a millisecond as growth that was
+/// not there. A test that failed has nothing to say about the next, so its
+/// poisoning is ignored.
+fn alone() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A schema with `n` complex types, each with two elements and an attribute,
 /// and `n` global elements referring to them. Every one of those carries a
@@ -50,6 +62,7 @@ fn load(src: &str) -> Duration {
 
 #[test]
 fn loading_a_large_schema_does_not_scale_quadratically() {
+    let _turn = alone();
     // Warm up: the first load pays for lazily built built-in types.
     load(&schema_with(16));
 
@@ -93,6 +106,7 @@ fn document_with(n: usize) -> String {
 
 #[test]
 fn validating_a_large_document_does_not_scale_quadratically() {
+    let _turn = alone();
     // The same mistake as the loader's, one layer down: every parse event
     // needs a line number for its span, and counting newlines from the start
     // of the document each time is quadratic in the document. A 1.8 MB
@@ -162,6 +176,7 @@ fn schema_with_patterns(n: usize) -> String {
 
 #[test]
 fn a_validation_does_not_pay_for_every_pattern_in_the_schema() {
+    let _turn = alone();
     // Every validation builds a validator, and every validator used to compile
     // every pattern the schema declares: 20 ms a call against two thousand of
     // them, for a document of one element. Compiling once, with the schema,
@@ -185,7 +200,7 @@ fn a_validation_does_not_pay_for_every_pattern_in_the_schema() {
         start.elapsed()
     };
     time(&small); // warm up
-    let best = |s: &xsdkit::Schemas| (0..3).map(|_| time(s)).min().unwrap();
+    let best = |s: &xsdkit::Schemas| (0..10).map(|_| time(s)).min().unwrap();
     let small = best(&small);
     let large = best(&large);
 
@@ -223,6 +238,7 @@ fn wide_model(shape: &str, n: usize) -> String {
 
 #[test]
 fn a_wide_content_model_does_not_compile_in_cubic_time() {
+    let _turn = alone();
     // Both shapes have a state for every position with an edge to nearly
     // every other, so the automaton itself is quadratic in the width. The
     // UPA check compared every pair of a state's targets, and building the
@@ -276,6 +292,7 @@ fn keyed_document(n: usize, per_box: usize) -> String {
 
 #[test]
 fn checking_keys_does_not_scale_quadratically() {
+    let _turn = alone();
     // Each key was compared with every key before it, each reference with
     // every key, and each table with the one it was merged into: forty
     // thousand keys took four seconds.
