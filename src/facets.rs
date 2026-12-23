@@ -20,13 +20,14 @@
 //! 4. **Narrowing.** A restriction may only narrow. A bound that widens the
 //!    one it inherits admits values the base rejects, so the derived type is
 //!    not a subset of it — and a composed range whose minimum sits above its
-//!    maximum describes a type that accepts nothing.
+//!    maximum describes a type that accepts nothing. A facet the base declares
+//!    `fixed` may not change at all.
 //!
 //! Deliberately *not* here: particle subsumption, the same "may only narrow"
 //! idea applied to content models. That one is unimplemented as a set (see
 //! AGENTS.md §7); these four are each complete on their own.
 
-use crate::datatypes::{Builtin, FacetKind, FacetSet, Variety};
+use crate::datatypes::{Builtin, ExplicitTimezone, FacetKind, FacetSet, Variety, WhiteSpace};
 use crate::diagnostics::{DiagCode, Diagnostic, Diagnostics, Severity, Span};
 use crate::load::Conformance;
 use crate::model::{Schemas, SimpleType, TypeId};
@@ -147,110 +148,202 @@ fn narrows(
     let (variety, ..) = validate::effective_variety(schemas, id);
     let own = &s.facets;
 
-    // Sizes and digit counts are plain integers, so they compare without a
-    // value space and apply to lists as well as atomic types.
+    // The bounds live in a value space, so they need a built-in to parse
+    // against — and a union has no single one.
+    let builtin = validate::nearest_builtin(schemas, s.base);
+    let bounded = builtin
+        .filter(|b| variety == Variety::Atomic && !matches!(b, Builtin::QName | Builtin::Notation));
+    let cmp = |a: &str, b: &str| {
+        let cx = ParseContext::new().version(schemas.xsd_version);
+        let value = |lex| values::parse_with(bounded?, lex, &cx).ok();
+        value(a)?.partial_cmp_value(&value(b)?)
+    };
+
     let base = v.effective_facets(s.base);
     let mut err = |msg: String| {
         diags.push(Diagnostic::error(DiagCode::ConflictingFacets, msg).at(s.span.clone()));
     };
+    let same = |a: &Option<String>, b: &Option<String>| match (a, b) {
+        (Some(a), Some(b)) => a == b || cmp(a, b) == Some(Ordering::Equal),
+        _ => a == b,
+    };
+
+    // A fixed facet may be repeated and not changed, even to something
+    // narrower. Reported once, so what it did instead is not asked below.
+    let mut changed = Vec::new();
     if let Some(b) = base {
-        let widened = |name: &str, own: Option<u64>, inherited: Option<u64>, grew: bool| match (
-            own, inherited,
-        ) {
-            (Some(o), Some(i)) if grew == (o > i) && o != i => {
-                Some(format!("`xs:{name}` {o} is wider than the inherited {i}"))
-            }
-            _ => None,
-        };
-        let widened_scale =
-            |name: &str, own: Option<i32>, inherited: Option<i32>, grew: bool| match (
-                own, inherited,
-            ) {
-                (Some(o), Some(i)) if grew == (o > i) && o != i => {
-                    Some(format!("`xs:{name}` {o} is wider than the inherited {i}"))
-                }
-                _ => None,
+        for kind in declared_kinds(own) {
+            let kept = match kind {
+                _ if !b.fixed.contains(&kind) => continue,
+                FacetKind::Length => own.length == b.length,
+                FacetKind::MinLength => own.min_length == b.min_length,
+                FacetKind::MaxLength => own.max_length == b.max_length,
+                FacetKind::WhiteSpace => own.white_space == b.white_space,
+                FacetKind::MaxInclusive => same(&own.max_inclusive, &b.max_inclusive),
+                FacetKind::MaxExclusive => same(&own.max_exclusive, &b.max_exclusive),
+                FacetKind::MinInclusive => same(&own.min_inclusive, &b.min_inclusive),
+                FacetKind::MinExclusive => same(&own.min_exclusive, &b.min_exclusive),
+                FacetKind::TotalDigits => own.total_digits == b.total_digits,
+                FacetKind::FractionDigits => own.fraction_digits == b.fraction_digits,
+                FacetKind::ExplicitTimezone => own.explicit_timezone == b.explicit_timezone,
+                FacetKind::MinScale => own.min_scale == b.min_scale,
+                FacetKind::MaxScale => own.max_scale == b.max_scale,
+                // These combine with the inherited ones and cannot be fixed.
+                FacetKind::Pattern | FacetKind::Enumeration | FacetKind::Assertion => continue,
             };
-        for m in [
-            widened_scale("minScale", own.min_scale, b.min_scale, false),
-            widened_scale("maxScale", own.max_scale, b.max_scale, true),
-            widened("minLength", own.min_length, b.min_length, false),
-            widened("maxLength", own.max_length, b.max_length, true),
-            widened(
-                "totalDigits",
-                own.total_digits.map(u64::from),
-                b.total_digits.map(u64::from),
+            if !kept {
+                changed.push(kind);
+                err(format!(
+                    "`xs:{kind}` is fixed by the type this restricts, so it cannot be changed"
+                ));
+            }
+        }
+    }
+    let free = |kind: FacetKind| !changed.contains(&kind);
+
+    // `whiteSpace` may only do more, and a timezone once required or
+    // prohibited stays so. The built-ins settle both without declaring a
+    // facet, and a list always collapses.
+    let inherited = base
+        .and_then(|b| b.white_space)
+        .or((variety == Variety::List).then_some(WhiteSpace::Collapse))
+        .or(builtin.map(Builtin::white_space));
+    if let (Some(o), Some(i)) = (own.white_space, inherited) {
+        if o < i && free(FacetKind::WhiteSpace) {
+            let name = |w| match w {
+                WhiteSpace::Preserve => "preserve",
+                WhiteSpace::Replace => "replace",
+                WhiteSpace::Collapse => "collapse",
+            };
+            err(format!(
+                "`xs:whiteSpace` `{}` keeps whitespace the inherited `{}` removes",
+                name(o),
+                name(i)
+            ));
+        }
+    }
+    let inherited = base
+        .and_then(|b| b.explicit_timezone)
+        .or((builtin == Some(Builtin::DateTimeStamp)).then_some(ExplicitTimezone::Required));
+    if let (Some(o), Some(i)) = (own.explicit_timezone, inherited) {
+        if o != i && i != ExplicitTimezone::Optional && free(FacetKind::ExplicitTimezone) {
+            err(format!(
+                "`xs:explicitTimezone` cannot loosen the inherited `{}`",
+                match i {
+                    ExplicitTimezone::Required => "required",
+                    _ => "prohibited",
+                }
+            ));
+        }
+    }
+
+    // Sizes and digit counts are plain integers, so they compare without a
+    // value space and apply to lists as well as atomic types.
+    if let Some(b) = base {
+        // An integer has no fraction digits, which its built-in type says by
+        // what it parses rather than by a facet.
+        let fraction = b.fraction_digits.or(builtin
+            .is_some_and(|b| b.derives_from(Builtin::Integer))
+            .then_some(0));
+        let counts = [
+            (
+                FacetKind::MinScale,
+                own.min_scale.map(i64::from),
+                b.min_scale.map(i64::from),
+                false,
+            ),
+            (
+                FacetKind::MaxScale,
+                own.max_scale.map(i64::from),
+                b.max_scale.map(i64::from),
                 true,
             ),
-            widened(
-                "fractionDigits",
-                own.fraction_digits.map(u64::from),
-                b.fraction_digits.map(u64::from),
+            (
+                FacetKind::MinLength,
+                count(own.min_length),
+                count(b.min_length),
+                false,
+            ),
+            (
+                FacetKind::MaxLength,
+                count(own.max_length),
+                count(b.max_length),
                 true,
             ),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            err(m);
+            (
+                FacetKind::TotalDigits,
+                own.total_digits.map(i64::from),
+                b.total_digits.map(i64::from),
+                true,
+            ),
+            (
+                FacetKind::FractionDigits,
+                own.fraction_digits.map(i64::from),
+                fraction.map(i64::from),
+                true,
+            ),
+        ];
+        for (kind, o, i, upper) in counts {
+            let (Some(o), Some(i)) = (o, i) else { continue };
+            if free(kind) && if upper { o > i } else { o < i } {
+                err(format!("`xs:{kind}` {o} is wider than the inherited {i}"));
+            }
         }
         // `length` fixes the size outright, so any inherited one it disagrees
         // with is a contradiction rather than a widening.
         if let (Some(o), Some(i)) = (own.length, b.length) {
-            if o != i {
+            if o != i && free(FacetKind::Length) {
                 err(format!("`xs:length` {o} disagrees with the inherited {i}"));
             }
         }
     }
 
-    // The bounds live in a value space, so they need a built-in to parse
-    // against — and a union has no single one.
-    if variety != Variety::Atomic {
+    // Half one: each bound declared here against the one it inherits, of
+    // whichever kind. `minInclusive="1"` under `minExclusive="10"` widens as
+    // much as `minExclusive="1"` would, and at the same value the exclusive
+    // one is the narrower.
+    if bounded.is_none() {
         return;
     }
-    let Some(builtin) = validate::nearest_builtin(schemas, s.base) else {
-        return;
-    };
-    if matches!(builtin, Builtin::QName | Builtin::Notation) {
-        return;
-    }
-    let cmp = |a: &str, b: &str| {
-        values::parse_with(
-            builtin,
-            a,
-            &ParseContext::new().version(schemas.xsd_version),
-        )
-        .ok()?
-        .partial_cmp_value(
-            &values::parse_with(
-                builtin,
-                b,
-                &ParseContext::new().version(schemas.xsd_version),
-            )
-            .ok()?,
-        )
-    };
-
-    // Half one: each bound declared here against the one it inherits.
     if let Some(b) = base {
-        let pairs: [(&str, &Option<String>, &Option<String>, bool); 4] = [
-            ("minInclusive", &own.min_inclusive, &b.min_inclusive, false),
-            ("minExclusive", &own.min_exclusive, &b.min_exclusive, false),
-            ("maxInclusive", &own.max_inclusive, &b.max_inclusive, true),
-            ("maxExclusive", &own.max_exclusive, &b.max_exclusive, true),
-        ];
-        for (name, o, i, upper) in pairs {
-            let (Some(o), Some(i)) = (o, i) else { continue };
-            let Some(ord) = cmp(o, i) else { continue };
-            let widened = if upper {
-                ord == Ordering::Greater
+        for (kind, o, upper) in [
+            (FacetKind::MinInclusive, &own.min_inclusive, false),
+            (FacetKind::MinExclusive, &own.min_exclusive, false),
+            (FacetKind::MaxInclusive, &own.max_inclusive, true),
+            (FacetKind::MaxExclusive, &own.max_exclusive, true),
+        ] {
+            let Some(o) = o.as_ref().filter(|_| free(kind)) else {
+                continue;
+            };
+            let (inclusive, exclusive) = if upper {
+                (&b.max_inclusive, &b.max_exclusive)
             } else {
-                ord == Ordering::Less
+                (&b.min_inclusive, &b.min_exclusive)
+            };
+            let (Some(i), excludes) = (match exclusive {
+                Some(_) => (exclusive, true),
+                None => (inclusive, false),
+            }) else {
+                continue;
+            };
+            let includes = matches!(kind, FacetKind::MinInclusive | FacetKind::MaxInclusive);
+            let widened = match cmp(o, i) {
+                Some(Ordering::Equal) => excludes && includes,
+                Some(ord) => (ord == Ordering::Greater) == upper,
+                None => false,
             };
             if widened {
-                err(format!(
-                    "`xs:{name}` `{o}` is wider than the inherited `{i}`"
-                ));
+                let inherited = match (upper, excludes) {
+                    (false, false) => FacetKind::MinInclusive,
+                    (false, true) => FacetKind::MinExclusive,
+                    (true, false) => FacetKind::MaxInclusive,
+                    (true, true) => FacetKind::MaxExclusive,
+                };
+                err(if inherited == kind {
+                    format!("`xs:{kind}` `{o}` is wider than the inherited `{i}`")
+                } else {
+                    format!("`xs:{kind}` `{o}` is wider than the inherited `xs:{inherited}` `{i}`")
+                });
             }
         }
     }
@@ -278,6 +371,10 @@ fn narrows(
             _ => {}
         }
     }
+}
+
+fn count(n: Option<u64>) -> Option<i64> {
+    n.map(|n| i64::try_from(n).unwrap_or(i64::MAX))
 }
 
 /// Rule 1: every facet declared here must be one this datatype admits.
