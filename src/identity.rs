@@ -22,12 +22,13 @@
 
 use crate::names::QName;
 
-/// One step of a path: a name to match, or anything.
+/// One step of a path: a name to match, or anything. The last step of a field
+/// may name an attribute rather than an element.
 #[derive(Clone, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub(crate) enum Step {
-    /// A named element, or `*` for any.
-    Element(Option<QName>),
+    /// One name, or `*` for any.
+    Name(Option<QName>),
     /// `ns:*` — any name in one namespace.
     AnyIn(Option<crate::names::Namespace>),
 }
@@ -41,7 +42,7 @@ pub(crate) struct Path {
     pub descendant_or_self: bool,
     pub steps: Vec<Step>,
     /// A field may end at an attribute; a selector may not.
-    pub attribute: Option<Option<QName>>,
+    pub attribute: Option<Step>,
 }
 
 /// A parsed selector or field: alternatives, tried in turn.
@@ -129,15 +130,11 @@ fn parse_one(text: &str, is_field: bool, names: &mut dyn PathNames) -> Result<Pa
             if !last {
                 return Err(err("an attribute can only be the last step"));
             }
-            attribute = Some(name_test(name, names)?.0);
+            attribute = Some(name_test(name, names)?);
             continue;
         }
         let body = part.strip_prefix("child::").unwrap_or(part);
-        let (name, any_in) = name_test(body, names)?;
-        steps.push(match any_in {
-            Some(ns) => Step::AnyIn(ns),
-            None => Step::Element(name),
-        });
+        steps.push(name_test(body, names)?);
     }
     Ok(Path {
         descendant_or_self,
@@ -146,16 +143,11 @@ fn parse_one(text: &str, is_field: bool, names: &mut dyn PathNames) -> Result<Pa
     })
 }
 
-/// A name test: `*`, `ns:*`, or a QName. Returns the name, and — for `ns:*` —
-/// the namespace it wildcards over.
-#[allow(clippy::type_complexity)]
-fn name_test(
-    text: &str,
-    names: &mut dyn PathNames,
-) -> Result<(Option<QName>, Option<Option<crate::names::Namespace>>), PathError> {
+/// A name test: `*`, `ns:*`, or a QName.
+fn name_test(text: &str, names: &mut dyn PathNames) -> Result<Step, PathError> {
     let text = text.trim();
     if text == "*" {
-        return Ok((None, None));
+        return Ok(Step::Name(None));
     }
     let (prefix, local) = match text.split_once(':') {
         Some((p, l)) => (Some(p), l),
@@ -169,7 +161,7 @@ fn name_test(
             },
             None => None,
         };
-        return Ok((None, Some(ns)));
+        return Ok(Step::AnyIn(ns));
     }
     if !crate::values::is_ncname(local) {
         return Err(err(format!("`{text}` is not a name")));
@@ -181,20 +173,17 @@ fn name_test(
         },
         None => None,
     };
-    Ok((
-        Some(QName {
-            ns,
-            local: names.intern(local),
-        }),
-        None,
-    ))
+    Ok(Step::Name(Some(QName {
+        ns,
+        local: names.intern(local),
+    })))
 }
 
 impl Step {
-    fn matches(&self, name: QName) -> bool {
+    pub(crate) fn matches(&self, name: QName) -> bool {
         match self {
-            Step::Element(None) => true,
-            Step::Element(Some(q)) => *q == name,
+            Step::Name(None) => true,
+            Step::Name(Some(q)) => *q == name,
             Step::AnyIn(ns) => name.ns == *ns,
         }
     }
@@ -230,14 +219,23 @@ impl Paths {
         self.0.iter().any(|p| p.matches(names))
     }
 
-    /// The attribute an alternative would select, when its element steps
-    /// match. A field ending in `@name` selects that attribute of the node
-    /// its steps reached.
-    pub(crate) fn attribute_for(&self, names: &[QName]) -> Option<Option<QName>> {
+    /// Whether any alternative selects the node `names` spells, rather than an
+    /// attribute of it.
+    pub(crate) fn selects(&self, names: &[QName]) -> bool {
         self.0
             .iter()
-            .find(|p| p.attribute.is_some() && p.matches(names))
-            .map(|p| p.attribute.unwrap())
+            .any(|p| p.attribute.is_none() && p.matches(names))
+    }
+
+    /// What the alternatives select among the attributes of the node `names`
+    /// spells. A field ending in `@name` selects that attribute of the node
+    /// its steps reached, and several of them may reach the same one.
+    pub(crate) fn attributes(&self, names: &[QName]) -> Vec<&Step> {
+        self.0
+            .iter()
+            .filter(|p| p.attribute.is_some() && p.matches(names))
+            .filter_map(|p| p.attribute.as_ref())
+            .collect()
     }
 }
 

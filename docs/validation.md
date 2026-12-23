@@ -255,8 +255,10 @@ it is the only part those datatypes need.
 over the restricted XPath subset they take — an optional `.//`, child steps,
 and an attribute as a field's last step. Keys compare in the value space, so
 `07:00:00Z` and `02:00:00-05:00` are one key. A `keyref` sees the keys its own
-element and its descendants hold, whichever is declared first. Nodes under a `skip` wildcard,
-which are never assessed, are not selected.
+element and its descendants hold, whichever is declared first. A field has to
+select one node: every alternative of its path is tried, and finding two is an
+error. Nodes under a `skip` wildcard, which are never assessed, are not
+selected.
 
 Not yet: XSD 1.1 **assertions** and conditional type assignment are stored and
 not evaluated. A document that violates one of those is currently reported as

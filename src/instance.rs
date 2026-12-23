@@ -425,7 +425,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
     /// declaration to look the type up in, and guessing `xs:string` there
     /// makes an `Integer(12)` element field and a `String("12")` attribute
     /// field two different keys.
-    fn fill_attribute_fields(&mut self, attributes: &[AttributePsvi]) {
+    fn fill_attribute_fields(&mut self, attributes: &[AttributePsvi], line: u32) {
         for t in 0..self.targets.len() {
             let depth = self.targets[t].depth;
             if depth > self.path.len() {
@@ -434,22 +434,42 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             let idc = self.scopes[self.targets[t].scope].constraint;
             let rel: Vec<QName> = self.path[depth..].to_vec();
             for f in 0..self.v.schemas[idc].field_paths.len() {
-                if self.targets[t].fields[f].is_some() {
+                // Every attribute any alternative of the path names, each once
+                // however many of them name it.
+                let wanted = self.v.schemas[idc].field_paths[f].attributes(&rel);
+                if wanted.is_empty() {
                     continue;
                 }
-                let Some(want) = self.v.schemas[idc].field_paths[f].attribute_for(&rel) else {
-                    continue;
-                };
                 for a in attributes {
-                    if want.is_none_or(|w| a.name.qname() == Some(w)) {
-                        if let Some(v) = &a.value {
-                            self.targets[t].fields[f] = Some(v.clone());
+                    let Some(name) = a.name.qname() else { continue };
+                    if let Some(v) = &a.value {
+                        if wanted.iter().any(|w| w.matches(name)) {
+                            self.fill_field(t, f, v, line);
                         }
-                        break;
                     }
                 }
             }
         }
+    }
+
+    /// Gives a target's field the value of a node its path selected.
+    ///
+    /// A field is one node or none, by *Identity-constraint Satisfied* clause
+    /// 3. A second is an error, where keeping the first and saying nothing
+    /// compared a key the document does not have.
+    fn fill_field(&mut self, target: usize, field: usize, value: &Value, line: u32) {
+        let t = &mut self.targets[target];
+        if t.fields[field].is_none() {
+            t.fields[field] = Some(value.clone());
+            return;
+        }
+        let idc = &self.v.schemas[self.scopes[t.scope].constraint];
+        let msg = format!(
+            "field `{}` of `{}` selects more than one node here",
+            idc.fields[field],
+            self.show(idc.name)
+        );
+        self.error(DiagCode::AmbiguousKeyField, line, msg);
     }
 
     /// Fills any field of an open target that names *this* element, using the
@@ -457,7 +477,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
     ///
     /// The canonical form rather than the lexical one, so `1.0` and `1.00`
     /// are one key — value equality is what the specification compares.
-    fn fill_content_field(&mut self, value: Option<&Value>) {
+    fn fill_content_field(&mut self, value: Option<&Value>, line: u32) {
         let Some(value) = value else { return };
         for t in 0..self.targets.len() {
             let depth = self.targets[t].depth;
@@ -467,17 +487,9 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             let idc = self.scopes[self.targets[t].scope].constraint;
             let rel: Vec<QName> = self.path[depth..].to_vec();
             for f in 0..self.v.schemas[idc].field_paths.len() {
-                if self.targets[t].fields[f].is_some() {
-                    continue;
-                }
-                let paths = &self.v.schemas[idc].field_paths[f];
                 // An element field, not an attribute one.
-                if paths
-                    .0
-                    .iter()
-                    .any(|p| p.attribute.is_none() && p.matches(&rel))
-                {
-                    self.targets[t].fields[f] = Some(value.clone());
+                if self.v.schemas[idc].field_paths[f].selects(&rel) {
+                    self.fill_field(t, f, value, line);
                 }
             }
         }
@@ -1119,7 +1131,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
         };
         // Now that the attributes are typed, any field naming one can be
         // filled with a value rather than with text.
-        self.fill_attribute_fields(&attributes);
+        self.fill_attribute_fields(&attributes, line);
 
         let matcher = (!skipped)
             .then(|| self.v.schemas.match_content(type_id))
@@ -1827,7 +1839,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
                 }
             }
             self.record_identifiers(target, &lexical, frame.id_scope, line);
-            self.fill_content_field(value.as_ref());
+            self.fill_content_field(value.as_ref(), line);
             self.emit(PsviEvent::Text {
                 value,
                 type_id: target,

@@ -380,6 +380,85 @@ fn an_elements_own_key_wins_over_its_childrens() {
     );
 }
 
+/// `<doc>` of `<i>` elements keyed on `field`, each with attributes `a`, `b`
+/// and `x:c` and any number of `<e>` children.
+fn keyed_on(field: &str) -> Schemas {
+    let other = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:x">
+                     <xs:attribute name="c" type="xs:int"/></xs:schema>"#;
+    let main = format!(
+        r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:x="urn:x">
+             <xs:import namespace="urn:x"/>
+             <xs:element name="doc">
+               <xs:complexType><xs:sequence>
+                 <xs:element name="i" maxOccurs="unbounded"><xs:complexType>
+                   <xs:sequence>
+                     <xs:element name="e" type="xs:int" minOccurs="0" maxOccurs="unbounded"/>
+                   </xs:sequence>
+                   <xs:attribute name="a" type="xs:int"/>
+                   <xs:attribute name="b" type="xs:int"/>
+                   <xs:attribute ref="x:c"/>
+                 </xs:complexType></xs:element>
+               </xs:sequence></xs:complexType>
+               <xs:key name="k"><xs:selector xpath="i"/><xs:field xpath="{field}"/></xs:key>
+             </xs:element>
+           </xs:schema>"#
+    );
+    SchemaSetBuilder::new()
+        .text(other, "mem://x.xsd")
+        .text(main, "mem://idc.xsd")
+        .compile()
+        .into_result()
+        .unwrap_or_else(|d| panic!("{d}"))
+}
+
+/// Only the first alternative naming an attribute was ever looked for.
+#[test]
+fn every_alternative_of_a_field_is_tried() {
+    let s = keyed_on("@a|@b");
+    valid(&s, r#"<doc><i a="1"/><i b="2"/></doc>"#);
+    invalid(
+        &s,
+        r#"<doc><i a="1"/><i b="1"/></doc>"#,
+        DiagCode::DuplicateKey,
+    );
+    invalid(&s, r#"<doc><i/></doc>"#, DiagCode::MissingKeyField);
+
+    let s = keyed_on("e|@a");
+    valid(&s, r#"<doc><i a="1"/><i><e>2</e></i></doc>"#);
+    invalid(
+        &s,
+        r#"<doc><i a="1"/><i><e>1</e></i></doc>"#,
+        DiagCode::DuplicateKey,
+    );
+}
+
+/// A field is one node or none. The first of several used to be the key.
+#[test]
+fn a_field_that_selects_two_nodes_is_an_error() {
+    for (field, item) in [
+        ("@a|@b", r#"<i a="1" b="2"/>"#),
+        ("@*", r#"<i a="1" b="2"/>"#),
+        ("e", "<i><e>1</e><e>2</e></i>"),
+        ("e|@a", r#"<i a="1"><e>2</e></i>"#),
+    ] {
+        let xml = format!("<doc>{item}</doc>");
+        invalid(&keyed_on(field), &xml, DiagCode::AmbiguousKeyField);
+    }
+    // Two alternatives that name one node select one node.
+    valid(&keyed_on("@a|@*"), r#"<doc><i a="1"/></doc>"#);
+}
+
+/// `@x:*` is any attribute *in that namespace*, where it was read as `@*`.
+#[test]
+fn an_attribute_wildcard_in_a_field_keeps_to_its_namespace() {
+    let s = keyed_on("@x:*");
+    valid(
+        &s,
+        r#"<doc xmlns:x="urn:x"><i a="1" x:c="1"/><i a="1" x:c="2"/></doc>"#,
+    );
+    invalid(&s, r#"<doc><i a="1"/></doc>"#, DiagCode::MissingKeyField);
+}
+
 /// `NaN` equals nothing, itself included, but it is itself, and keys go by
 /// either.
 #[test]

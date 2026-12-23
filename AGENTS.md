@@ -319,6 +319,9 @@ cannot express this.
   rule it replaced. The table uses the standard library's keyed hasher: the
   keys come from the document, and one written to collide would bring the
   scan back.
+- **A field selects one node or none.** Every alternative of its path is
+  tried, and a second node is `XSD2020`. Two alternatives naming the same node
+  are one.
 - **Identifier roles are settled per *token*, not per value.** A list's item
   type is what each whitespace-separated token validates against, and when
   that item type is a union the member is resolved for each token separately.

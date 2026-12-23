@@ -185,6 +185,7 @@ in.
 | `XSD2017` | An `xs:ENTITY` names no unparsed entity in the DTD |
 | `XSD2018` | A wildcard admitted a name the model declares with another type |
 | `XSD2019` | `xsi:nil` on an element whose declaration is not `nillable`, or has a `fixed` value |
+| `XSD2020` | A field of an `xs:key`, `xs:unique` or `xs:keyref` selects more than one node |
 
 ## Rendering
 
