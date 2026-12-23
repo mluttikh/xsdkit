@@ -4,8 +4,8 @@
 #
 # runs                      41992
 # not scored                66
-# as XSD 1.0   valid accepted 11311/11324   invalid rejected 9066/9082
-# as XSD 1.1   valid accepted 11866/11906   invalid rejected 9527/9680
+# as XSD 1.0   valid accepted 11311/11324   invalid rejected 9067/9082
+# as XSD 1.1   valid accepted 11866/11906   invalid rejected 9528/9680
 #
 # Re-bless with XSDKIT_BLESS=1; see tests/w3c_suite.rs.
 
@@ -673,8 +673,8 @@ Complex/unique002/unique002.n1.xml@1.0	invalid	accept	-
 Complex/unique002/unique002.n1.xml@1.1	invalid	accept	-
 Complex/unique003/unique003.n1.xml@1.0	invalid	reject	XSD2014
 Complex/unique003/unique003.n1.xml@1.1	invalid	reject	XSD2014
-Complex/unique003/unique003.n2.xml@1.0	invalid	accept	-
-Complex/unique003/unique003.n2.xml@1.1	invalid	accept	-
+Complex/unique003/unique003.n2.xml@1.0	invalid	reject	XSD2014
+Complex/unique003/unique003.n2.xml@1.1	invalid	reject	XSD2014
 Complex/unique003/unique003.v1.xml@1.0	valid	accept	-
 Complex/unique003/unique003.v1.xml@1.1	valid	accept	-
 Complex/unique003/unique003.v2.xml@1.0	valid	accept	-

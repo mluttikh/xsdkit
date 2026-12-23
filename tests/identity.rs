@@ -379,3 +379,23 @@ fn an_elements_own_key_wins_over_its_childrens() {
         DiagCode::UnresolvedKeyRef,
     );
 }
+
+/// `NaN` equals nothing, itself included, but it is itself, and keys go by
+/// either.
+#[test]
+fn nan_twice_is_a_duplicate() {
+    let s = schema(
+        r#"<xs:element name="doc">
+             <xs:complexType><xs:sequence>
+               <xs:element name="i" type="xs:double" maxOccurs="unbounded"/>
+             </xs:sequence></xs:complexType>
+             <xs:unique name="u"><xs:selector xpath="tns:i"/><xs:field xpath="."/></xs:unique>
+           </xs:element>"#,
+    );
+    valid(&s, r#"<doc xmlns="urn:example"><i>NaN</i><i>0</i></doc>"#);
+    invalid(
+        &s,
+        r#"<doc xmlns="urn:example"><i>NaN</i><i>NaN</i></doc>"#,
+        DiagCode::DuplicateKey,
+    );
+}

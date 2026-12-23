@@ -311,6 +311,14 @@ cannot express this.
   carry typed values makes `Integer(12)` and `String("12")` two keys — which
   is why they come from `AttributePsvi` rather than from a global-declaration
   lookup that a locally declared attribute would miss.
+- **A key is hashed as a `KeyValue`, not compared as a `Value`.** `KeyValue`
+  is the value reduced to what equality looks at, so it derives `Eq` and
+  `Hash` and the two cannot disagree. Comparing keys pairwise made forty
+  thousand of them take four seconds. A new `Value` variant needs an arm
+  there, and the test beside it checks every datatype against the pairwise
+  rule it replaced. The table uses the standard library's keyed hasher: the
+  keys come from the document, and one written to collide would bring the
+  scan back.
 - **Identifier roles are settled per *token*, not per value.** A list's item
   type is what each whitespace-separated token validates against, and when
   that item type is a union the member is resolved for each token separately.

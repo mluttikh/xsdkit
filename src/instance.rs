@@ -28,6 +28,7 @@
 
 use crate::content::ContentMatcher;
 use crate::diagnostics::{DiagCode, Diagnostic, Diagnostics, Span};
+use crate::identity::{Inherited, KeyTable};
 use crate::model::*;
 use crate::names::{PsviName, QName, XSI};
 use crate::validate::{ValueValidator, nearest_builtin, union_members};
@@ -298,7 +299,7 @@ struct Run<'a, 'b, S: FnMut(PsviEvent) -> ControlFlow<()>> {
     scopes: Vec<crate::identity::Scope>,
     /// Key tables the children of the open elements have finished, outermost
     /// first, held for a `keyref` further out.
-    inherited: Vec<crate::identity::Inherited>,
+    inherited: Vec<Inherited>,
     targets: Vec<crate::identity::Target>,
     /// Whether a type plays an identifier role, keyed by type — answering it
     /// walks a base chain, and most attributes are not identifiers.
@@ -409,7 +410,7 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             self.scopes.push(crate::identity::Scope {
                 constraint: idc,
                 depth: self.path.len(),
-                keys: Vec::new(),
+                keys: Default::default(),
                 refs: Vec::new(),
             });
         }
@@ -491,33 +492,27 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             let idc = self.scopes[t.scope].constraint;
             let kind = self.v.schemas[idc].kind;
             let name = self.show(self.v.schemas[idc].name);
-            let complete = t.fields.iter().all(|f| f.is_some());
-            match kind {
+            let key = crate::identity::key(&t.fields);
+            match (kind, key) {
                 // `key` insists every field be present; `unique` simply has
                 // nothing to say about a node that does not have them all.
-                IdcKind::Key if !complete => {
+                (IdcKind::Key, None) => {
                     self.error(
                         DiagCode::MissingKeyField,
                         line,
                         format!("`{name}` requires every field, and one is absent here"),
                     );
                 }
-                IdcKind::Key | IdcKind::Unique if complete => {
-                    let seen = self.scopes[t.scope]
-                        .keys
-                        .iter()
-                        .any(|k| crate::identity::key_eq(k, &t.fields));
-                    if seen {
+                (IdcKind::Key | IdcKind::Unique, Some(key)) => {
+                    if !self.scopes[t.scope].keys.insert(key) {
                         self.error(
                             DiagCode::DuplicateKey,
                             line,
                             format!("`{name}` is not unique: this key has already appeared"),
                         );
-                    } else {
-                        self.scopes[t.scope].keys.push(t.fields);
                     }
                 }
-                IdcKind::KeyRef if complete => self.scopes[t.scope].refs.push((t.fields, line)),
+                (IdcKind::KeyRef, Some(_)) => self.scopes[t.scope].refs.push((t.fields, line)),
                 _ => {}
             }
         }
@@ -537,45 +532,30 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
 
         // Every table before any reference: the constraints on an element are
         // a set, so a `keyref` may be written ahead of the key it names.
-        let mut tables: Vec<(IdcId, Vec<crate::identity::Key>)> = Vec::new();
+        let mut tables: FxHashMap<IdcId, KeyTable> = FxHashMap::default();
         let mut references = Vec::new();
         for scope in closing {
             match self.v.schemas[scope.constraint].refer {
                 Some(refer) => references.push((scope.constraint, refer, scope.refs)),
-                None => tables.push((scope.constraint, scope.keys)),
+                None => {
+                    tables.insert(scope.constraint, scope.keys);
+                }
             }
         }
         for t in inherited {
-            let at = match tables.iter().position(|(idc, _)| *idc == t.constraint) {
-                Some(i) => i,
-                None => {
-                    tables.push((t.constraint, Vec::new()));
-                    tables.len() - 1
-                }
-            };
-            let table = &mut tables[at].1;
-            // An element's own keys win over any its children passed up.
-            let own = table.len();
-            for k in t.keys {
-                if !k.clashes
-                    && !table[..own]
-                        .iter()
-                        .any(|o| crate::identity::key_eq(o, &k.key))
-                {
-                    table.push(k.key);
-                }
-            }
+            let own = tables.remove(&t.constraint).unwrap_or_default();
+            tables.insert(t.constraint, own.over(t.keys));
         }
 
         for (idc, refer, refs) in references {
-            let table = tables
-                .iter()
-                .find(|(idc, _)| *idc == refer)
-                .map_or(&[][..], |(_, keys)| keys);
+            let table = tables.get(&refer);
             let name = self.show(self.v.schemas[idc].name);
-            for (key, at) in refs {
-                if !table.iter().any(|k| crate::identity::key_eq(k, &key)) {
-                    let shown: Vec<String> = key.iter().flatten().map(|v| v.to_string()).collect();
+            for (fields, at) in refs {
+                let resolved = crate::identity::key(&fields)
+                    .is_some_and(|key| table.is_some_and(|t| t.resolves(&key)));
+                if !resolved {
+                    let shown: Vec<String> =
+                        fields.iter().flatten().map(|v| v.to_string()).collect();
                     self.error(
                         DiagCode::UnresolvedKeyRef,
                         at,
@@ -588,34 +568,33 @@ impl<'a, S: FnMut(PsviEvent) -> ControlFlow<()>> Run<'a, '_, S> {
             }
         }
 
-        for (idc, keys) in tables {
-            // Only while something further out can still ask, which for most
-            // schemas is never.
-            let wanted = self
-                .scopes
-                .iter()
-                .any(|s| self.v.schemas[s.constraint].refer == Some(idc));
-            if !wanted || keys.is_empty() {
+        // A table goes further only while something further out can still ask,
+        // which for most schemas is never.
+        tables.retain(|_, keys| !keys.is_empty());
+        if tables.is_empty() {
+            return;
+        }
+        let wanted: FxHashSet<IdcId> = self
+            .scopes
+            .iter()
+            .filter_map(|s| self.v.schemas[s.constraint].refer)
+            .collect();
+        let parent = depth - 1;
+        let from = self.inherited.partition_point(|t| t.depth < parent);
+        for (constraint, keys) in tables {
+            if !wanted.contains(&constraint) {
                 continue;
             }
-            let parent = depth - 1;
-            match self
-                .inherited
+            match self.inherited[from..]
                 .iter_mut()
-                .rev()
-                .take_while(|t| t.depth == parent)
-                .find(|t| t.constraint == idc)
+                .find(|t| t.constraint == constraint)
             {
-                Some(t) => t.merge(keys),
-                None => {
-                    let mut t = crate::identity::Inherited {
-                        constraint: idc,
-                        depth: parent,
-                        keys: Vec::new(),
-                    };
-                    t.merge(keys);
-                    self.inherited.push(t);
-                }
+                Some(t) => t.keys.merge(keys),
+                None => self.inherited.push(Inherited {
+                    constraint,
+                    depth: parent,
+                    keys,
+                }),
             }
         }
     }

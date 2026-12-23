@@ -112,6 +112,12 @@ impl Value {
     }
 }
 
+/// The dates durations are ordered from, as the datatypes specification lists
+/// them. The first is 1696, not 1969 — a transposition worth guarding against,
+/// since 1696 is a leap year and 1969 is not, so the two disagree on durations
+/// reaching back across February.
+const REFERENCES: [(i128, i128); 4] = [(1696, 9), (1697, 2), (1903, 3), (1903, 7)];
+
 /// Orders two `xs:duration` values without walking the calendar.
 ///
 /// The specification orders durations by adding both to four reference
@@ -133,11 +139,6 @@ fn duration_cmp(
     a: &crate::atomic::Duration,
     b: &crate::atomic::Duration,
 ) -> Option<std::cmp::Ordering> {
-    // From the datatypes specification. The first is 1696, not 1969 — a
-    // transposition worth guarding against, since 1696 is a leap year and 1969
-    // is not, so the two disagree on durations reaching back across February.
-    const REFERENCES: [(i128, i128); 4] = [(1696, 9), (1697, 2), (1903, 3), (1903, 7)];
-
     let mut agreed = None;
     for r in REFERENCES {
         let ord = instant(r, a)?.cmp(&instant(r, b)?);
@@ -148,6 +149,17 @@ fn duration_cmp(
         }
     }
     agreed
+}
+
+/// What makes two durations equal: the instants they reach from the four
+/// reference dates.
+///
+/// `P400Y` and `P146097D` are one duration, the calendar repeating every four
+/// centuries, so the months and seconds as written do not answer it. `None`
+/// for one too long to place, which is equal only to itself.
+pub(crate) fn duration_key(d: &crate::atomic::Duration) -> Option<[(i128, i128); 4]> {
+    let [a, b, c, e] = REFERENCES.map(|r| instant(r, d));
+    Some([a?, b?, c?, e?])
 }
 
 /// The instant reached by adding `d` to a reference date, as whole seconds
