@@ -5,7 +5,7 @@
 # runs                      41992
 # not scored                66
 # as XSD 1.0   valid accepted 11312/11324   invalid rejected 9068/9082
-# as XSD 1.1   valid accepted 11867/11906   invalid rejected 9533/9680
+# as XSD 1.1   valid accepted 11873/11906   invalid rejected 9538/9680
 #
 # Re-bless with XSDKIT_BLESS=1; see tests/w3c_suite.rs.
 
@@ -39945,14 +39945,14 @@ Notation/targetns00101m1/targetNS00101m1_p.xml@1.0	valid	accept	-
 Notation/targetns00101m1/targetNS00101m1_p.xml@1.1	valid	accept	-
 Notation/targetns00101m2/targetNS00101m2_p.xml@1.0	valid	accept	-
 Notation/targetns00101m2/targetNS00101m2_p.xml@1.1	valid	accept	-
-Open/open001/open001.n1.xml@1.1	invalid	accept	-
+Open/open001/open001.n1.xml@1.1	invalid	reject	XSD2002+XSD2003
 Open/open001/open001.n2.xml@1.1	invalid	reject	XSD2002+XSD2003
 Open/open001/open001.n3.xml@1.1	invalid	reject	XSD2002+XSD2003
 Open/open001/open001.n4.xml@1.1	invalid	reject	XSD2002+XSD2003
 Open/open001/open001.v1.xml@1.1	valid	accept	-
 Open/open001/open001.v2.xml@1.1	valid	accept	-
 Open/open001/open001.v3.xml@1.1	valid	accept	-
-Open/open002/open001.n1.xml@1.1	invalid	accept	-
+Open/open002/open001.n1.xml@1.1	invalid	reject	XSD2002+XSD2003
 Open/open002/open001.n2.xml@1.1	invalid	reject	XSD2002+XSD2003
 Open/open002/open001.n3.xml@1.1	invalid	reject	XSD2002+XSD2003
 Open/open002/open001.n4.xml@1.1	invalid	reject	XSD2002+XSD2003
@@ -39987,7 +39987,7 @@ Open/open008/open008.n3.xml@1.1	invalid	reject	XSD2003
 Open/open008/open008.v1.xml@1.1	valid	accept	-
 Open/open008/open008.v2.xml@1.1	valid	accept	-
 Open/open008/open008.v3.xml@1.1	valid	accept	-
-Open/open009/open009.n1.xml@1.1	invalid	accept	-
+Open/open009/open009.n1.xml@1.1	invalid	reject	XSD2002+XSD2003
 Open/open009/open009.n2.xml@1.1	invalid	reject	XSD2002+XSD2003
 Open/open009/open009.v1.xml@1.1	valid	accept	-
 Open/open009/open009.v2.xml@1.1	valid	accept	-
@@ -40019,16 +40019,16 @@ Open/open025/open025.n1.xml@1.1	invalid	reject	XSD2004
 Open/open025/open025.v1.xml@1.1	valid	accept	-
 Open/open027/open027.n1.xml@1.1	invalid	reject	XSD2002+XSD2003
 Open/open027/open027.v1.xml@1.1	valid	accept	-
-Open/open027/open027.v2.xml@1.1	valid	reject	XSD2002+XSD2003
-Open/open027/open027.v3.xml@1.1	valid	reject	XSD2002+XSD2003
-Open/open028/open027.n1.xml@1.1	invalid	accept	-
+Open/open027/open027.v2.xml@1.1	valid	accept	-
+Open/open027/open027.v3.xml@1.1	valid	accept	-
+Open/open028/open027.n1.xml@1.1	invalid	reject	XSD2002+XSD2003
 Open/open028/open027.v1.xml@1.1	valid	accept	-
 Open/open028/open027.v2.xml@1.1	valid	accept	-
 Open/open028/open027.v3.xml@1.1	valid	accept	-
-Open/open031/open027.n1.xml@1.1	valid	reject	XSD2002+XSD2003
+Open/open031/open027.n1.xml@1.1	valid	accept	-
 Open/open031/open027.v1.xml@1.1	valid	accept	-
-Open/open031/open027.v2.xml@1.1	valid	reject	XSD2002+XSD2003
-Open/open031/open027.v3.xml@1.1	valid	reject	XSD2002+XSD2003
+Open/open031/open027.v2.xml@1.1	valid	accept	-
+Open/open031/open027.v3.xml@1.1	valid	accept	-
 Open/open031/open029.n2.xml@1.1	invalid	reject	XSD2002+XSD2003
 Open/open035/open035.n1.xml@1.1	invalid	accept	-
 Open/open035/open035.n2.xml@1.1	invalid	reject	XSD2005+XSD2006
@@ -40050,7 +40050,7 @@ Open/open045/open045.n1.xml@1.1	invalid	reject	XSD2005
 Open/open045/open045.n2.xml@1.1	invalid	accept	-
 Open/open045/open045.v1.xml@1.1	valid	accept	-
 Open/open047/open047.n1.xml@1.1	invalid	reject	XSD2002+XSD2003
-Open/open047/open047.v1.xml@1.1	valid	reject	XSD2002+XSD2003
+Open/open047/open047.v1.xml@1.1	valid	accept	-
 Open/open047/open047.v2.xml@1.1	valid	accept	-
 Open/open047/open047.v3.xml@1.1	valid	accept	-
 Open/open201/open201.v1.xml@1.1	valid	accept	-
@@ -40892,7 +40892,7 @@ Wild/wild045/wild045.n2.xml@1.1	invalid	reject	XSD2005
 Wild/wild045/wild045.v1.xml@1.1	valid	accept	-
 Wild/wild045/wild045.v2.xml@1.1	valid	accept	-
 Wild/wild046/wild045.n1.xml@1.1	invalid	reject	XSD2005
-Wild/wild046/wild045.n2.xml@1.1	invalid	accept	-
+Wild/wild046/wild045.n2.xml@1.1	invalid	reject	XSD2005
 Wild/wild046/wild045.v1.xml@1.1	valid	accept	-
 Wild/wild046/wild045.v2.xml@1.1	valid	accept	-
 Wild/wild047/wild047.n1.xml@1.1	invalid	reject	XSD2002+XSD2003

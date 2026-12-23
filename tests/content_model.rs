@@ -1051,3 +1051,105 @@ fn an_xs_all_that_never_occurs_admits_nothing() {
             .step(s.qname(Some(NS), "a").unwrap())
     );
 }
+
+// ---------------------------------------------------------------------------
+// XSD 1.1 open content, and declarations beside wildcards
+// ---------------------------------------------------------------------------
+
+fn takes(s: &Schemas, children: &str) -> bool {
+    let xml = format!(r#"<r xmlns="urn:example">{children}</r>"#);
+    s.document_validator().validate(&xml).is_valid()
+}
+
+/// An `r` whose type extends a sequence of `a` with an optional `b`, given the
+/// open content of each.
+fn extended(base: &str, own: &str) -> Schemas {
+    build_11(&format!(
+        r#"<xs:complexType name="Base">{base}
+             <xs:sequence><xs:element name="a"/></xs:sequence></xs:complexType>
+           <xs:element name="r"><xs:complexType><xs:complexContent>
+             <xs:extension base="tns:Base">{own}
+               <xs:sequence><xs:element name="b" minOccurs="0"/></xs:sequence>
+             </xs:extension></xs:complexContent></xs:complexType></xs:element>"#
+    ))
+}
+
+fn open(mode: &str, constraint: &str) -> String {
+    format!(
+        r#"<xs:openContent mode="{mode}">
+             <xs:any {constraint} processContents="lax"/></xs:openContent>"#
+    )
+}
+
+/// An extension of a type with open content had none, unless it said so again.
+#[test]
+fn an_extension_keeps_its_bases_open_content() {
+    let (x, y) = (r#"<z xmlns="urn:x"/>"#, r#"<z xmlns="urn:y"/>"#);
+    let base = open("interleave", r#"namespace="urn:x""#);
+    // `none` adds nothing, and takes nothing away.
+    for own in ["", r#"<xs:openContent mode="none"/>"#] {
+        let s = extended(&base, own);
+        assert!(takes(&s, &format!("{x}<a/>{x}<b/>{x}")));
+        assert!(!takes(&s, &format!("<a/>{y}<b/>")));
+    }
+    // One of its own is added to the base's.
+    let s = extended(&base, &open("interleave", r#"namespace="urn:y""#));
+    assert!(takes(&s, &format!("{x}<a/>{y}<b/>")));
+
+    // A restriction states its content in full.
+    let s = build_11(&format!(
+        r#"<xs:complexType name="Base">{base}
+             <xs:sequence><xs:element name="a"/></xs:sequence></xs:complexType>
+           <xs:element name="r"><xs:complexType><xs:complexContent>
+             <xs:restriction base="tns:Base">
+               <xs:sequence><xs:element name="a"/></xs:sequence>
+             </xs:restriction></xs:complexContent></xs:complexType></xs:element>"#
+    ));
+    assert!(takes(&s, "<a/>"));
+    assert!(!takes(&s, &format!("<a/>{x}")));
+}
+
+/// Two wildcards together admit what either does, so a name one bars is still
+/// barred when the other never reached its namespace.
+#[test]
+fn a_name_barred_from_one_open_content_is_not_let_in_by_another() {
+    let base = open("interleave", r#"namespace="urn:x""#);
+    let own = open("interleave", r#"namespace="urn:example" notQName="tns:no""#);
+    let s = extended(&base, &own);
+    assert!(takes(&s, r#"<a/><yes/><z xmlns="urn:x"/>"#));
+    assert!(!takes(&s, "<a/><no/>"));
+}
+
+/// `suffix` open content follows the declared content. Declared elements were
+/// accepted after it as long as the model was still willing.
+#[test]
+fn nothing_declared_follows_suffix_open_content() {
+    let s = extended(&open("suffix", r#"namespace="urn:x""#), "");
+    let x = r#"<z xmlns="urn:x"/>"#;
+    assert!(takes(&s, &format!("<a/><b/>{x}{x}")));
+    assert!(takes(&s, &format!("<a/>{x}")));
+    assert!(!takes(&s, &format!("<a/>{x}<b/>")));
+    assert!(!takes(&s, &format!("{x}<a/>")));
+}
+
+/// In an `xs:all` the wildcard took a declared element whenever it was written
+/// first, so the element went unchecked and its own member unfilled.
+#[test]
+fn a_declaration_in_an_all_comes_before_a_wildcard() {
+    let (any, e) = (
+        r#"<xs:any processContents="lax"/>"#,
+        r#"<xs:element name="e" type="xs:int"/>"#,
+    );
+    for members in [format!("{any}{e}"), format!("{e}{any}")] {
+        let s = build_11(&format!(
+            r#"<xs:element name="r"><xs:complexType><xs:all>{members}</xs:all></xs:complexType></xs:element>"#
+        ));
+        assert!(takes(&s, "<e>1</e><z/>"), "{members}");
+        assert!(takes(&s, "<z/><e>1</e>"), "{members}");
+        assert!(!takes(&s, "<e>x</e><z/>"), "{members}: `e` is an xs:int");
+        assert!(
+            !takes(&s, "<e>1</e>"),
+            "{members}: the wildcard is required"
+        );
+    }
+}
